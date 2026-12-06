@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated": "2026-12-05T03:23:50.970Z",
+  "generated": "2026-12-06T15:06:36.171Z",
   "adaptors": [
     {
       "id": "mcp-logger",
@@ -80,8 +80,14 @@
     {
       "id": "pinta-cc",
       "latest": "1.11.4",
-      "stageVersion": "1.11.5-rc.5",
+      "stageVersion": "1.11.6-rc.1",
       "manifests": [
+        {
+          "version": "1.11.6-rc.1",
+          "url": "pinta-cc/1.11.6-rc.1.yaml",
+          "sha256": "1a8cf928a29ed56f6257644e2ec3af57a0186ba17cb4bfd03b2ea46032c24ff9",
+          "minimumRequiredManagerVersion": "0.3.0-rc.13"
+        },
         {
           "version": "1.11.5",
           "url": "pinta-cc/1.11.5.yaml",
@@ -243,8 +249,14 @@
     {
       "id": "pinta-codex",
       "latest": "1.12.3",
-      "stageVersion": "1.12.4-rc.5",
+      "stageVersion": "1.12.5-rc.1",
       "manifests": [
+        {
+          "version": "1.12.5-rc.1",
+          "url": "pinta-codex/1.12.5-rc.1.yaml",
+          "sha256": "7e50218a206364d5f85560f8b2ee8dbb75b17d652b9e5da043d9ed11b18bbb2d",
+          "minimumRequiredManagerVersion": "0.3.0-rc.13"
+        },
         {
           "version": "1.12.4",
           "url": "pinta-codex/1.12.4.yaml",
@@ -377,8 +389,14 @@
     {
       "id": "pinta-gemini",
       "latest": "0.14.2",
-      "stageVersion": "0.14.3-rc.6",
+      "stageVersion": "0.14.4-rc.1",
       "manifests": [
+        {
+          "version": "0.14.4-rc.1",
+          "url": "pinta-gemini/0.14.4-rc.1.yaml",
+          "sha256": "83bfacf46dde59547df8152bd067c08cc7d4ad1051a665b8c1e6454e275d81e4",
+          "minimumRequiredManagerVersion": "0.3.0-rc.13"
+        },
         {
           "version": "0.14.3",
           "url": "pinta-gemini/0.14.3.yaml",
@@ -502,8 +520,14 @@
     {
       "id": "pinta-copilot",
       "latest": "0.12.1",
-      "stageVersion": "0.12.3-rc.1",
+      "stageVersion": "0.12.3-rc.2",
       "manifests": [
+        {
+          "version": "0.12.3-rc.2",
+          "url": "pinta-copilot/0.12.3-rc.2.yaml",
+          "sha256": "1b6e6a6d2f18e4c35402883c433f4b44af5317d0e95b8e63e35c20d2bbf8c56d",
+          "minimumRequiredManagerVersion": "0.5.0-rc.5"
+        },
         {
           "version": "0.12.3-rc.1",
           "url": "pinta-copilot/0.12.3-rc.1.yaml",
@@ -640,8 +664,14 @@
     {
       "id": "pinta-opencode",
       "latest": "0.12.2",
-      "stageVersion": "0.12.3-rc.6",
+      "stageVersion": "0.12.4-rc.1",
       "manifests": [
+        {
+          "version": "0.12.4-rc.1",
+          "url": "pinta-opencode/0.12.4-rc.1.yaml",
+          "sha256": "e47e32eb11b49e40c940fb2cd788e9b0d7dd022a1f154b80a7b4f6b3b823c586",
+          "minimumRequiredManagerVersion": "0.3.0-rc.13"
+        },
         {
           "version": "0.12.3",
           "url": "pinta-opencode/0.12.3.yaml",
@@ -760,8 +790,14 @@
     {
       "id": "pinta-musecode",
       "latest": "0.4.4",
-      "stageVersion": "0.4.5-rc.4",
+      "stageVersion": "0.4.6-rc.1",
       "manifests": [
+        {
+          "version": "0.4.6-rc.1",
+          "url": "pinta-musecode/0.4.6-rc.1.yaml",
+          "sha256": "0598b7963e738a6cca55e47def7d9321dec3637fee07b25ef66373c8193c8054",
+          "minimumRequiredManagerVersion": "0.3.0-rc.13"
+        },
         {
           "version": "0.4.5",
           "url": "pinta-musecode/0.4.5.yaml",
@@ -857,8 +893,14 @@
     {
       "id": "pinta-cursor-cli",
       "latest": "0.1.1",
-      "stageVersion": "0.1.2-rc.4",
+      "stageVersion": "0.1.2-rc.5",
       "manifests": [
+        {
+          "version": "0.1.2-rc.5",
+          "url": "pinta-cursor-cli/0.1.2-rc.5.yaml",
+          "sha256": "101bc3165d293c5f3f99f0ccca8d91d336747a101432b4017cf7b46bca4a7e74",
+          "minimumRequiredManagerVersion": "0.3.0-rc.13"
+        },
         {
           "version": "0.1.2-rc.4",
           "url": "pinta-cursor-cli/0.1.2-rc.4.yaml",
