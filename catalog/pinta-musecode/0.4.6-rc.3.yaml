@@ -1,0 +1,25 @@
+schema_version: 1
+id: pinta-musecode
+name: Pinta Muse Code
+version: 0.4.6-rc.3
+runtime: node
+artifact:
+  type: npm-tarball
+  url: https://registry.npmjs.org/@pinta-ai/pinta-musecode/-/pinta-musecode-0.4.6-rc.3.tgz
+  sha256: "53d29fa104cb99b02f72ac1de27c1762babecba91fb1a8af47978bfea3fc44b6"
+  entrypoint: package/dist/index.js
+ingest:
+  via: manager
+  type: musecode
+targets:
+  # Muse's hook contract is observed from its binary, not a published API.
+  - client: musecode
+    install:
+      type: musecode
+      dist_root: package/dist
+      hooks_template: package/hooks/managed-hooks.template.json
+      env_file_keys:
+        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: relay-endpoint
+        OTEL_EXPORTER_OTLP_HEADERS: relay-token
+guard:
+  evaluates: true
