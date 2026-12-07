@@ -1,0 +1,24 @@
+schema_version: 1
+id: pinta-gemini
+name: Pinta Gemini
+version: 0.14.4-rc.3
+runtime: node
+artifact:
+  type: npm-tarball
+  url: https://registry.npmjs.org/@pinta-ai/pinta-gemini/-/pinta-gemini-0.14.4-rc.3.tgz
+  sha256: "b5476c9c048007fb29b982d3b71174061f6b9468ff8910fa115553a9854e6f40"
+  entrypoint: package/dist/index.js
+ingest:
+  via: manager
+  type: gemini
+targets:
+  # The shared adaptor covers Gemini CLI and Antigravity; enrollment chooses the host.
+  - client: gemini
+    install:
+      type: gemini-plugin
+      dist_root: package/dist
+      env_file_keys:
+        GEMINI_PLUGIN_OPTION_ENDPOINT: relay-endpoint
+        GEMINI_PLUGIN_OPTION_HEADERS: relay-token
+guard:
+  evaluates: true

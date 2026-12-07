@@ -1,0 +1,32 @@
+schema_version: 1
+id: pinta-cursor-cli
+name: Pinta Cursor CLI
+version: 0.1.2-rc.7
+runtime: node
+artifact:
+  type: npm-tarball
+  url: https://github.com/pinta-ai/pinta-cursor-cli/releases/download/v0.1.2-rc.7/pinta-ai-pinta-cursor-cli-0.1.2-rc.7.tgz
+  sha256: "4b14f3b4abfd1e42b2b36005f59366b2e53602eca4b8e06b46246597773de178"
+  entrypoint: package/dist/index.js
+ingest:
+  via: manager
+  type: cursor
+targets:
+  - client: cursor
+    install:
+      type: cursor-hooks
+      dist_root: package/dist
+      hooks_template: package/hooks/hooks.template.json
+      env_file_keys:
+        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: relay-endpoint
+        OTEL_EXPORTER_OTLP_HEADERS: relay-token
+  - client: cursor-cli
+    install:
+      type: cursor-hooks
+      dist_root: package/dist
+      hooks_template: package/hooks/hooks.template.json
+      env_file_keys:
+        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: relay-endpoint
+        OTEL_EXPORTER_OTLP_HEADERS: relay-token
+guard:
+  evaluates: true
