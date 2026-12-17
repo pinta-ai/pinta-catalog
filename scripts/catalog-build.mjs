@@ -3,6 +3,8 @@
 //
 //   bun scripts/catalog-build.mjs            # write mode: regenerate catalog/index.json from disk + config
 //   bun scripts/catalog-build.mjs --check    # validate only, no write; exit 1 on any problem (CI)
+//   bun scripts/catalog-build.mjs --export-stable <base-url> <new-directory>
+//                                             # validate, then create a self-contained stable mirror
 //   bun scripts/catalog-build.mjs --verify-artifacts [file.yaml ...]
 //                                             # also fetch each manifest's npm tarball and check artifact.sha256
 //                                             # (no files => all manifests). Network; scope it in CI.
@@ -59,8 +61,8 @@ function loadConfig() {
   };
 }
 
-function sha256File(p) {
-  return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+function sha256(data) {
+  return crypto.createHash('sha256').update(data).digest('hex');
 }
 
 // Every version this adaptor can be `latest` for a manager that does NOT understand
@@ -148,7 +150,7 @@ function buildModel(config) {
       }
 
       const floor = floorCfg[id]?.[version];
-      const entry = { version, url: `${id}/${file}`, sha256: sha256File(full) };
+      const entry = { version, url: `${id}/${file}`, sha256: sha256(fs.readFileSync(full)) };
       // Only attach a VALID floor. An invalid one was already reported by the config
       // check above; attaching it here would feed Bun.semver.order (via latestEligible)
       // and throw, masking the whole collected error report. Mirror the invalid-filename
@@ -228,6 +230,23 @@ function serialize(model, existing, generated) {
   return JSON.stringify(out, null, 2) + '\n';
 }
 
+async function verifiedTarball(ref, artifact) {
+  const { url, sha256: expected } = artifact ?? {};
+  if (!url) throw new Error(`${ref}: artifact.url missing`);
+  let buf;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    buf = Buffer.from(await res.arrayBuffer());
+  } catch (error) {
+    throw new Error(`${ref}: artifact fetch ${url} failed: ${error.message}`);
+  }
+  const got = sha256(buf);
+  if (got !== expected) throw new Error(`${ref}: artifact.sha256 mismatch — declared ${expected}, tarball ${got}`);
+  console.log(`  ✓ artifact ${ref} sha256 ok`);
+  return buf;
+}
+
 async function verifyArtifacts(model, files) {
   // Map url -> manifest yaml relative path to know which artifacts to check.
   const wanted = files && files.length ? new Set(files.map((f) => f.replace(/^catalog\//, ''))) : null;
@@ -236,27 +255,73 @@ async function verifyArtifacts(model, files) {
       if (wanted && !wanted.has(m.url)) continue;
       const yamlPath = path.join(CATALOG_DIR, m.url);
       const obj = parseYaml(fs.readFileSync(yamlPath, 'utf-8'));
-      const { url, sha256: expected } = obj.artifact ?? {};
-      if (!url) { fail(`${m.url}: artifact.url missing`); continue; }
-      let buf;
       try {
-        const res = await fetch(url);
-        if (!res.ok) { fail(`${m.url}: artifact fetch ${url} -> HTTP ${res.status}`); continue; }
-        buf = Buffer.from(await res.arrayBuffer());
+        await verifiedTarball(m.url, obj.artifact);
       } catch (e) {
-        fail(`${m.url}: artifact fetch ${url} failed: ${e.message}`);
-        continue;
+        fail(e.message);
       }
-      const got = crypto.createHash('sha256').update(buf).digest('hex');
-      if (got !== expected) fail(`${m.url}: artifact.sha256 mismatch — declared ${expected}, tarball ${got}`);
-      else console.log(`  ✓ artifact ${m.url} sha256 ok`);
     }
+  }
+}
+
+async function exportStable(index, baseUrl, destination) {
+  const base = new URL(baseUrl);
+  const loopback = base.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
+  if ((!loopback && base.protocol !== 'https:') || base.username || base.password || base.search || base.hash) {
+    throw new Error('Use an HTTPS base URL without credentials, query or fragment (HTTP only on loopback).');
+  }
+  if (!base.pathname.endsWith('/')) base.pathname += '/';
+  const dest = path.resolve(destination);
+  const parent = fs.realpathSync(path.dirname(dest));
+  if (parent === CATALOG_DIR || parent.startsWith(CATALOG_DIR + path.sep) || fs.existsSync(dest)) {
+    throw new Error('Choose a new directory outside catalog/.');
+  }
+
+  const tmp = fs.mkdtempSync(path.join(parent, '.catalog-export-'));
+  const sums = [];
+  function write(file, bytes) {
+    fs.writeFileSync(path.join(tmp, file), bytes, { flag: 'wx' });
+    const digest = sha256(bytes);
+    sums.push(`${digest}  ${file}\n`);
+    return digest;
+  }
+
+  try {
+    const snapshot = structuredClone(index);
+    for (const a of snapshot.adaptors) {
+      if (!/^[a-z0-9][a-z0-9._-]*$/i.test(a.id)) throw new Error(`Invalid mirror path for ${a.id}`);
+      // Keep the floor-blind default AND every newer stable option for floor-aware managers.
+      delete a.stageVersion;
+      a.manifests = a.manifests.filter(m => !m.version.includes('-') && lte(a.latest, m.version));
+      fs.mkdirSync(path.join(tmp, a.id));
+      for (const m of a.manifests) {
+        const bytes = fs.readFileSync(path.join(CATALOG_DIR, m.url));
+        if (sha256(bytes) !== m.sha256) throw new Error(`${m.url}: manifest sha256 mismatch`);
+        const manifest = parseYaml(bytes.toString('utf8'));
+        if (manifest.artifact.type !== 'npm-tarball') throw new Error(`${m.url}: expected an npm tarball`);
+        const file = `${a.id}/${m.version}.tgz`;
+        write(file, await verifiedTarball(m.url, manifest.artifact));
+        manifest.artifact.url = new URL(file, base).href;
+        m.sha256 = write(m.url, Bun.YAML.stringify(manifest, null, 2) + '\n');
+      }
+    }
+    write('index.json', serialize(snapshot, index, index.generated));
+    fs.writeFileSync(path.join(tmp, 'SHA256SUMS'), sums.join(''));
+    fs.renameSync(tmp, dest);
+    console.log(`Stable mirror ready at ${dest} for ${new URL('index.json', base).href}`);
+  } catch (error) {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    throw error;
   }
 }
 
 async function main() {
   const args = process.argv.slice(2);
-  const check = args.includes('--check');
+  const exporting = args.includes('--export-stable');
+  if (exporting && (args.length !== 3 || args[0] !== '--export-stable' || args.slice(1).some(a => a.startsWith('--')))) {
+    throw new Error('Usage: bun run catalog:export <base-url> <new-directory>');
+  }
+  const check = args.includes('--check') || exporting;
   const verify = args.includes('--verify-artifacts');
   const verifyFiles = args.filter((a) => a.endsWith('.yaml'));
 
@@ -282,6 +347,7 @@ async function main() {
       process.exit(1);
     }
     console.log('✓ catalog/index.json is consistent with manifests + config.');
+    if (exporting) await exportStable(existing, args[1], args[2]);
     return;
   }
 

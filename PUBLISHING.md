@@ -25,7 +25,34 @@ bun's built-in `Bun.YAML` and `Bun.semver`, so there is nothing to install.
 | `bun run catalog:build` | regenerate `catalog/index.json` from the manifest YAMLs + `catalog.config.json` (computes sha256, sets `latest`, sorts) |
 | `bun run catalog:check` | validate without writing (what CI runs) |
 | `bun run catalog:verify-artifacts` | `catalog:check` + fetch every npm tarball and check `artifact.sha256` |
-| `bun run catalog:test` | test stable selection and explicit Stage approval validation |
+| `bun run catalog:export <base-url> <new-directory>` | build an independent, verified stable mirror |
+| `bun run catalog:test` | test stable selection, explicit Stage approvals and mirror exports |
+
+## Export for an internal HTTPS server
+
+From a trusted checkout on a connected machine, choose the final directory URL
+and a **new** output directory. No registry login, release action or catalog
+commit is needed.
+
+```bash
+bun run catalog:export https://packages.corp.example/pinta/ ../pinta-stable
+cd ../pinta-stable
+shasum -a 256 -c SHA256SUMS
+```
+
+The command checks the source index and manifests, verifies the exact upstream
+tarballs (including GitHub release assets), and writes a **separate** index,
+manifests and archives. It changes only the copies' artifact URLs and resulting
+manifest hashes. It keeps `latest`, newer stable options and their Manager
+floors, but excludes older history, prereleases and Stage approvals. Failed
+downloads never publish a partial directory. Do not commit the output.
+
+Transfer the directory, verify the checksums again, and serve its contents at
+the chosen URL. Keep a trusted copy of the checksums separately: they are not
+a signed update. For a local dev preview, HTTP is allowed on loopback only.
+The index is at `<base-url>/index.json`. Selecting a private index in a
+production Manager and mirroring secondary client dependencies are separate
+work; this export does neither.
 
 ## Add / update an adaptor version (the happy path)
 
