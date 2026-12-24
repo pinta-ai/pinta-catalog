@@ -107,6 +107,26 @@ notices approval-only changes even when `latest` is unchanged. A catalog merge
 proves publication, not device adoption: verify the selected/installed version and
 actual native telemetry stamp, and restart long-lived hosts when needed.
 
+### First Stage release of a runtime hook
+
+Do not invent a stable `latest` for an adaptor that only has prereleases.
+Put the new id in the optional `stageOnlyAdaptors` array in `catalog.config.json`,
+give **every** preview a `manifestFloors` entry for the first compatible Manager
+line, and approve one verified version in `stageVersions`. The generator writes
+these entries to a separate top-level `stageOnlyAdaptors` list, never to
+`adaptors`. The usual artifact verification and immutable history rules apply.
+
+Only a Stage Manager that recognizes the hook can install it, and only from the
+primary index. Older Managers ignore the list. Production, dev overrides, Site
+mirrors, fallback tags and the last-good cache cannot activate a preview.
+An incompatible or unusable preview never selects a different prerelease.
+
+Remove the `stageVersions` approval to stop new installs and upgrades, keeping
+the id and its history. This **does not uninstall** a working hook. To roll
+back, explicitly approve a previously verified version. To graduate to the
+ordinary list, remove the id from `stageOnlyAdaptors` only when the existing
+floor-blind-safe stable `latest` requirement is met.
+
 ## Immutability & pruning
 
 - **Published manifests are immutable.** A shipped `<id>/<version>.yaml` must not be

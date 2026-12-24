@@ -61,7 +61,7 @@ const fileSha = (dir, url) => {
 // Flatten index -> Map "id@ver" -> { url, indexSha }
 const flatten = (idx) => {
   const m = new Map();
-  for (const a of idx?.adaptors ?? []) {
+  for (const a of [...(idx?.adaptors ?? []), ...(idx?.stageOnlyAdaptors ?? [])]) {
     for (const man of a.manifests ?? []) m.set(`${a.id}@${man.version}`, { url: man.url, indexSha: man.sha256 });
   }
   return m;

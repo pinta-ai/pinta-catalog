@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated": "2026-12-09T20:25:26.484Z",
+  "generated": "2026-12-24T18:13:49.519Z",
   "adaptors": [
     {
       "id": "mcp-logger",
@@ -1018,6 +1018,224 @@
           "version": "0.1.0",
           "url": "pinta-cursor-cli/0.1.0.yaml",
           "sha256": "15427cf55d01846565c7208c857d7cf1523a826afbcf46409e9843466131dfe2"
+        }
+      ]
+    }
+  ],
+  "stageOnlyAdaptors": [
+    {
+      "id": "pinta-amp",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-amp/0.1.0-rc.1.yaml",
+          "sha256": "9a1e991fe86b7e370525b4967d04ab3c7e0174a1005284038df23d4368474ae9",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-auggie",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-auggie/0.1.0-rc.1.yaml",
+          "sha256": "599ff0d4a78d2ea80e83e60716b54a51a029c727e42f8133561d11f18cd3b624",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-cline",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-cline/0.1.0-rc.1.yaml",
+          "sha256": "e447d24da76e89ff67169084eedab7b95c59ce21dea72f8c38300562d810f775",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-command-code",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-command-code/0.1.0-rc.1.yaml",
+          "sha256": "aa76584f301167a2bf050f1387c97ed32dc5bf0d8cc290a79de10aa0a9c6be20",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-cortex-code",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-cortex-code/0.1.0-rc.1.yaml",
+          "sha256": "82ba1ff88ef14e58f2345c59d98f037d037d9b3d3b30cd6c5b12ec449a498dbe",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-crush",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-crush/0.1.0-rc.1.yaml",
+          "sha256": "60668ed91c80901a0401a4176545eee322179863dc7975804ff00495b9dfa6ee",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-devin",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-devin/0.1.0-rc.1.yaml",
+          "sha256": "f75af56e856315111167360ba029762fe90cb2e298f13a7def7abaaf0353c707",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-droid",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-droid/0.1.0-rc.1.yaml",
+          "sha256": "d9bc407e117471aed329895a961fee7ea20a3fbb07f1bbb97fcccdb7f44b0b06",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-goose",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-goose/0.1.0-rc.1.yaml",
+          "sha256": "7553f0e50652645333c83b72296c7243f4555355cf4120f6a9a69fadc30db003",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-hermes",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-hermes/0.1.0-rc.1.yaml",
+          "sha256": "0abfabd8ecf922fc252780ac17b39317785db2ac95ab6e06110620f4077316d4",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-junie",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-junie/0.1.0-rc.1.yaml",
+          "sha256": "0480b50bd587d906f62e2b3ea92ffd7fbed95151d6439967dff277543d670acc",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-kilo-code",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-kilo-code/0.1.0-rc.1.yaml",
+          "sha256": "0947136ca8b2881fdfb5a3fa83eec7e241670ef66b3c20ae9ad2b6fd9c8f2246",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-kimi-code",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-kimi-code/0.1.0-rc.1.yaml",
+          "sha256": "096d64575f78bbd10cdb756f2d5596e580aa9a44948ffeb6bfcee3a8b8cc462e",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-kiro",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-kiro/0.1.0-rc.1.yaml",
+          "sha256": "4d6be1e190f762c5ec309b65a4726d4948282f265f214e56a789e9ba935059a7",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-openhands",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-openhands/0.1.0-rc.1.yaml",
+          "sha256": "d1c12fe4d2119a5acd6f505e8a1708559091caf710a7ef2186fe042d1b2c5ca2",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-pi",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-pi/0.1.0-rc.1.yaml",
+          "sha256": "860637f9e0db561712d924fb6af449574eba147a6ff21cc29b9e7c92cbb3babc",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-qwen-code",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-qwen-code/0.1.0-rc.1.yaml",
+          "sha256": "f8b2f64e42ff2dc7743b94a6676da8801d418e98cca9108e8ac782d22e0847a8",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-vibe",
+      "stageVersion": "0.1.0-rc.1",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.1",
+          "url": "pinta-vibe/0.1.0-rc.1.yaml",
+          "sha256": "fcd2e4ec02fe21bc1142b20da472536b3f9dee72fd1454492410732583e9350a",
+          "minimumRequiredManagerVersion": "0.6.0-rc.33"
         }
       ]
     }

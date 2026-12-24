@@ -52,12 +52,17 @@ function loadConfig() {
   const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf-8'));
   const validStageMap = cfg.stageVersions !== null && typeof cfg.stageVersions === 'object' && !Array.isArray(cfg.stageVersions);
   if (cfg.stageVersions !== undefined && !validStageMap) fail('stageVersions must be an object keyed by adaptor id');
+  const previews = cfg.stageOnlyAdaptors === undefined ? [] : cfg.stageOnlyAdaptors;
+  if (!Array.isArray(previews) || previews.some(id => typeof id !== 'string') || new Set(previews).size !== previews.length) {
+    fail('stageOnlyAdaptors must be a list of unique adaptor ids');
+  }
   return {
     expectedSchemaVersion: cfg.expectedSchemaVersion ?? 1,
     oldestSupportedFloorBlind: cfg.oldestSupportedFloorBlind ?? null,
     indexMinimumRequiredManagerVersion: cfg.indexMinimumRequiredManagerVersion ?? null,
     manifestFloors: cfg.manifestFloors && typeof cfg.manifestFloors === 'object' ? cfg.manifestFloors : {},
     stageVersions: validStageMap ? cfg.stageVersions : {},
+    stageOnlyAdaptors: new Set(Array.isArray(previews) ? previews : []),
   };
 }
 
@@ -112,8 +117,12 @@ function buildModel(config) {
       fail(`stageVersions[${id}] must be an explicit prerelease version`);
     }
   }
+  for (const id of config.stageOnlyAdaptors) {
+    if (!adaptorIds.includes(id)) fail(`stageOnlyAdaptors references an unknown adaptor: ${id}`);
+  }
 
   const adaptors = [];
+  const stageOnlyAdaptors = [];
   for (const id of adaptorIds) {
     const dir = path.join(CATALOG_DIR, id);
     const yamls = fs.readdirSync(dir).filter((f) => f.endsWith('.yaml'));
@@ -161,6 +170,25 @@ function buildModel(config) {
 
     manifests.sort((a, b) => rcompare(a.version, b.version)); // newest first
 
+    const stageVersion = config.stageVersions[id];
+    if (stageVersion !== undefined) {
+      const approved = manifests.find((manifest) => manifest.version === stageVersion);
+      if (!approved) fail(`stageVersions[${id}] references a missing manifest: ${stageVersion}`);
+      else if (!approved.minimumRequiredManagerVersion) fail(`stageVersions[${id}] requires a manifest compatibility floor`);
+    }
+    const approval = stageVersion === undefined ? {} : { stageVersion };
+    // A floor-blind manager installs `latest`. Never put a first preview in its list.
+    if (config.stageOnlyAdaptors.has(id)) {
+      for (const m of manifests) {
+        if (!m.version.includes('-') || m.version.includes('+') ||
+            !m.minimumRequiredManagerVersion || m.minimumRequiredManagerVersion.includes('+')) {
+          fail(`stageOnlyAdaptors[${id}] requires only prereleases with Manager floors: ${m.version}`);
+        }
+      }
+      stageOnlyAdaptors.push({ id, ...approval, manifests });
+      continue;
+    }
+
     // latest = highest floor-blind-safe version.
     const eligible = manifests.filter((m) => !m.version.includes('-')
       && latestEligible(m.minimumRequiredManagerVersion, config.oldestSupportedFloorBlind));
@@ -176,13 +204,7 @@ function buildModel(config) {
       latest = eligible.map((m) => m.version).sort(rcompare)[0];
     }
 
-    const stageVersion = config.stageVersions[id];
-    if (stageVersion !== undefined) {
-      const approved = manifests.find((manifest) => manifest.version === stageVersion);
-      if (!approved) fail(`stageVersions[${id}] references a missing manifest: ${stageVersion}`);
-      else if (!approved.minimumRequiredManagerVersion) fail(`stageVersions[${id}] requires a manifest compatibility floor`);
-    }
-    adaptors.push({ id, latest, ...(stageVersion === undefined ? {} : { stageVersion }), manifests });
+    adaptors.push({ id, latest, ...approval, manifests });
   }
 
   const model = { schema_version: config.expectedSchemaVersion };
@@ -190,12 +212,13 @@ function buildModel(config) {
     model.minimumRequiredManagerVersion = config.indexMinimumRequiredManagerVersion;
   }
   model.adaptors = adaptors;
+  if (stageOnlyAdaptors.length) model.stageOnlyAdaptors = stageOnlyAdaptors;
   return model;
 }
 
 // Order-insensitive, `generated`-insensitive normalization for comparison.
-function normalize(index) {
-  const adaptors = [...(index.adaptors ?? [])]
+function normalizeEntries(entries) {
+  return [...entries]
     .map((a) => ({
       id: a.id,
       latest: a.latest,
@@ -208,10 +231,14 @@ function normalize(index) {
       })),
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function normalize(index) {
   return JSON.stringify({
     schema_version: index.schema_version,
     minimumRequiredManagerVersion: index.minimumRequiredManagerVersion ?? null,
-    adaptors,
+    adaptors: normalizeEntries(index.adaptors ?? []),
+    stageOnlyAdaptors: normalizeEntries(index.stageOnlyAdaptors ?? []),
   });
 }
 
@@ -227,6 +254,7 @@ function serialize(model, existing, generated) {
   if (model.minimumRequiredManagerVersion != null) out.minimumRequiredManagerVersion = model.minimumRequiredManagerVersion;
   out.generated = generated;
   out.adaptors = adaptors;
+  if (model.stageOnlyAdaptors?.length) out.stageOnlyAdaptors = model.stageOnlyAdaptors;
   return JSON.stringify(out, null, 2) + '\n';
 }
 
@@ -250,7 +278,7 @@ async function verifiedTarball(ref, artifact) {
 async function verifyArtifacts(model, files) {
   // Map url -> manifest yaml relative path to know which artifacts to check.
   const wanted = files && files.length ? new Set(files.map((f) => f.replace(/^catalog\//, ''))) : null;
-  for (const a of model.adaptors) {
+  for (const a of [...model.adaptors, ...(model.stageOnlyAdaptors ?? [])]) {
     for (const m of a.manifests) {
       if (wanted && !wanted.has(m.url)) continue;
       const yamlPath = path.join(CATALOG_DIR, m.url);
@@ -288,6 +316,7 @@ async function exportStable(index, baseUrl, destination) {
 
   try {
     const snapshot = structuredClone(index);
+    delete snapshot.stageOnlyAdaptors;
     for (const a of snapshot.adaptors) {
       if (!/^[a-z0-9][a-z0-9._-]*$/i.test(a.id)) throw new Error(`Invalid mirror path for ${a.id}`);
       // Keep the floor-blind default AND every newer stable option for floor-aware managers.
