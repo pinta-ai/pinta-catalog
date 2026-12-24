@@ -1,0 +1,21 @@
+schema_version: 1
+id: pinta-auggie
+name: Auggie
+version: 0.1.0-rc.1
+runtime: node
+artifact:
+  type: npm-tarball
+  url: https://download.pinta.sh/manager/stage/runtime-hooks/pinta-ai-pinta-runtime-hooks-0.1.0-rc.1.tgz
+  sha256: 86779997c5a3ebbf86e77ae474ae7e5db5f5fdbcc6af8f65fb4fdc6e2d1c9533
+  entrypoint: package/dist/index.cjs
+  size_bytes: 28232
+ingest:
+  via: manager
+  type: auggie
+targets:
+  - client: auggie
+    install:
+      type: runtime-hooks
+      host: auggie
+guard:
+  evaluates: true

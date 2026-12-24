@@ -136,6 +136,60 @@
       "0.1.2-rc.5": "0.3.0-rc.13",
       "0.1.2-rc.7": "0.5.0-rc.14",
       "0.1.2-rc.8": "0.5.0-rc.14"
+    },
+    "pinta-amp": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-auggie": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-cline": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-command-code": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-cortex-code": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-crush": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-devin": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-droid": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-goose": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-hermes": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-junie": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-kilo-code": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-kimi-code": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-kiro": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-openhands": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-pi": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-qwen-code": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
+    },
+    "pinta-vibe": {
+      "0.1.0-rc.1": "0.6.0-rc.33"
     }
   },
   "stageVersions": {
@@ -146,6 +200,44 @@
     "pinta-gemini": "0.14.4-rc.4",
     "pinta-musecode": "0.4.6-rc.4",
     "pinta-opencode": "0.12.4-rc.3",
-    "mcp-logger": "0.4.2-dev.1010"
-  }
+    "mcp-logger": "0.4.2-dev.1010",
+    "pinta-amp": "0.1.0-rc.1",
+    "pinta-auggie": "0.1.0-rc.1",
+    "pinta-cline": "0.1.0-rc.1",
+    "pinta-command-code": "0.1.0-rc.1",
+    "pinta-cortex-code": "0.1.0-rc.1",
+    "pinta-crush": "0.1.0-rc.1",
+    "pinta-devin": "0.1.0-rc.1",
+    "pinta-droid": "0.1.0-rc.1",
+    "pinta-goose": "0.1.0-rc.1",
+    "pinta-hermes": "0.1.0-rc.1",
+    "pinta-junie": "0.1.0-rc.1",
+    "pinta-kilo-code": "0.1.0-rc.1",
+    "pinta-kimi-code": "0.1.0-rc.1",
+    "pinta-kiro": "0.1.0-rc.1",
+    "pinta-openhands": "0.1.0-rc.1",
+    "pinta-pi": "0.1.0-rc.1",
+    "pinta-qwen-code": "0.1.0-rc.1",
+    "pinta-vibe": "0.1.0-rc.1"
+  },
+  "stageOnlyAdaptors": [
+    "pinta-amp",
+    "pinta-auggie",
+    "pinta-cline",
+    "pinta-command-code",
+    "pinta-cortex-code",
+    "pinta-crush",
+    "pinta-devin",
+    "pinta-droid",
+    "pinta-goose",
+    "pinta-hermes",
+    "pinta-junie",
+    "pinta-kilo-code",
+    "pinta-kimi-code",
+    "pinta-kiro",
+    "pinta-openhands",
+    "pinta-pi",
+    "pinta-qwen-code",
+    "pinta-vibe"
+  ]
 }

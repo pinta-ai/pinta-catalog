@@ -45,6 +45,78 @@ function index() {
   return JSON.parse(fs.readFileSync(path.join(root, 'catalog/index.json'), 'utf8'));
 }
 
+function addPreview(overrides = {}) {
+  const id = 'pinta-vibe';
+  const dir = path.join(root, 'catalog', id);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const version of [approved, '9.0.0-rc.1']) {
+    fs.writeFileSync(path.join(dir, `${version}.yaml`), JSON.stringify({
+      schema_version: 1, id, version,
+      artifact: { type: 'npm-tarball', url: `data:application/octet-stream,${version}`,
+        sha256: createHash('sha256').update(version).digest('hex') },
+    }));
+  }
+  config({
+    stageOnlyAdaptors: [id],
+    stageVersions: { [id]: approved },
+    manifestFloors: { [id]: { [approved]: '0.2.2', '9.0.0-rc.1': '0.3.0' } },
+    ...overrides,
+  });
+}
+
+describe('Stage-only adaptors without a stable release', () => {
+  it('keeps the legacy list stable, checks both hash chains and parks all versions on withdrawal', () => {
+    addPreview();
+    expect(run().status).toBe(0);
+    const first = index();
+    expect(first.adaptors.map(a => a.id)).toEqual(['fixture']);
+    const [preview] = first.stageOnlyAdaptors;
+    expect(preview).not.toHaveProperty('latest');
+    expect(preview.stageVersion).toBe(approved);
+    expect(preview.manifests.map(m => m.version)).toEqual(['9.0.0-rc.1', approved]);
+    const file = preview.manifests[0].url;
+    expect(run('--check', '--verify-artifacts', `catalog/${file}`).stdout).toContain(`artifact ${file} sha256 ok`);
+    addPreview({ stageVersions: {} });
+    expect(run('--check').status).toBe(1);
+    expect(run().status).toBe(0);
+    expect(index().stageOnlyAdaptors[0]).toEqual({ id: preview.id, manifests: preview.manifests });
+    expect(index().adaptors).toEqual(first.adaptors);
+    expect(run('--check').status).toBe(0);
+    const manifest = path.join(root, 'catalog', file);
+    fs.appendFileSync(manifest, '\n');
+    expect(run('--check').stderr).toContain('out of sync');
+  });
+
+  it('enforces immutable history even for inactive previews', () => {
+    addPreview({ stageVersions: {} });
+    expect(run().status).toBe(0);
+    fs.cpSync(path.join(root, 'catalog'), path.join(root, 'base'), { recursive: true });
+    const diff = () => spawnSync(process.execPath, [fileURLToPath(new URL('./check-index-diff.mjs', import.meta.url)),
+      'base', 'catalog'], { cwd: root, encoding: 'utf8' });
+    const file = path.join(root, 'catalog', index().stageOnlyAdaptors[0].manifests[0].url);
+    fs.appendFileSync(file, '\n');
+    expect(run().status).toBe(0);
+    expect(diff().stderr).toContain('edited in place');
+    fs.unlinkSync(file);
+    expect(run().status).toBe(0);
+    expect(diff().stderr).toContain('removed, but it was intact');
+  });
+
+  it.each([
+    { stageOnlyAdaptors: [] },
+    { stageOnlyAdaptors: 'pinta-vibe' },
+    { stageOnlyAdaptors: ['pinta-vibe', 'pinta-vibe'] },
+    { stageOnlyAdaptors: ['pinta-vibe', 'unknown'] },
+    { stageOnlyAdaptors: ['pinta-vibe', 'fixture'] },
+    { manifestFloors: { 'pinta-vibe': { [approved]: '0.2.2' } } },
+    { stageVersions: { 'pinta-vibe': '1.5.0-rc.2' } },
+  ])('refuses implicit, ambiguous, stable or incomplete previews', (overrides) => {
+    addPreview(overrides);
+    expect(run().status).toBe(1);
+    expect(fs.existsSync(path.join(root, 'catalog/index.json'))).toBe(false);
+  });
+});
+
 describe('stable mirror export', () => {
   const digest = bytes => createHash('sha256').update(bytes).digest('hex');
   const base = 'https://mirror.example.test/pinta';
@@ -101,6 +173,19 @@ describe('stable mirror export', () => {
     expect(exportMirror().stderr).toContain('artifact.sha256 mismatch');
     expect(fs.existsSync(path.join(root, 'mirror'))).toBe(false);
     expect(fs.readdirSync(root).some(name => name.startsWith('.catalog-export-'))).toBe(false);
+  });
+
+  it('does not fetch or export the Stage-only bucket', () => {
+    addPreview();
+    fs.writeFileSync(path.join(root, `catalog/pinta-vibe/${approved}.yaml`), JSON.stringify({
+      schema_version: 1, id: 'pinta-vibe', version: approved,
+      artifact: { type: 'npm-tarball', url: 'data:,wrong', sha256: 'a'.repeat(64) },
+    }));
+    expect(run().status).toBe(0);
+    expect(run('--check', '--verify-artifacts', `pinta-vibe/${approved}.yaml`).stderr).toContain('artifact.sha256 mismatch');
+    expect(exportMirror().status).toBe(0);
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'mirror/index.json')))).not.toHaveProperty('stageOnlyAdaptors');
+    expect(fs.existsSync(path.join(root, 'mirror/pinta-vibe'))).toBe(false);
   });
 
   it('rejects credentials, non-local HTTP and output inside the source catalog', () => {
