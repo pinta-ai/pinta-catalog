@@ -1,0 +1,21 @@
+schema_version: 1
+id: pinta-codebuddy-code
+name: CodeBuddy Code
+version: 0.1.0-rc.2
+runtime: node
+artifact:
+  type: npm-tarball
+  url: https://download.pinta.sh/manager/stage/runtime-hooks/pinta-ai-pinta-runtime-hooks-0.1.0-rc.2.tgz
+  sha256: 905e0f07b0891af3f4f041c953d86a9c7958dd03f912b77666df054d713f5282
+  entrypoint: package/dist/index.cjs
+  size_bytes: 28794
+ingest:
+  via: manager
+  type: codebuddy-code
+targets:
+  - client: codebuddy-code
+    install:
+      type: runtime-hooks
+      host: codebuddy-code
+guard:
+  evaluates: true

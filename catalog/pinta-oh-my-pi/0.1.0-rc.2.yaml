@@ -1,0 +1,21 @@
+schema_version: 1
+id: pinta-oh-my-pi
+name: Oh My Pi
+version: 0.1.0-rc.2
+runtime: node
+artifact:
+  type: npm-tarball
+  url: https://download.pinta.sh/manager/stage/runtime-hooks/pinta-ai-pinta-runtime-hooks-0.1.0-rc.2.tgz
+  sha256: 905e0f07b0891af3f4f041c953d86a9c7958dd03f912b77666df054d713f5282
+  entrypoint: package/dist/index.cjs
+  size_bytes: 28794
+ingest:
+  via: manager
+  type: oh-my-pi
+targets:
+  - client: oh-my-pi
+    install:
+      type: runtime-hooks
+      host: oh-my-pi
+guard:
+  evaluates: true
