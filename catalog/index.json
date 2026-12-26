@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated": "2026-12-24T18:13:49.519Z",
+  "generated": "2026-12-26T16:21:28.624Z",
   "adaptors": [
     {
       "id": "mcp-logger",
@@ -1060,6 +1060,18 @@
       ]
     },
     {
+      "id": "pinta-codebuddy-code",
+      "stageVersion": "0.1.0-rc.2",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.2",
+          "url": "pinta-codebuddy-code/0.1.0-rc.2.yaml",
+          "sha256": "d27a3e5a198a56f4877cc59d1f2ed06f9c149d02723e3d39fc56e930ca08548e",
+          "minimumRequiredManagerVersion": "0.6.0-rc.66"
+        }
+      ]
+    },
+    {
       "id": "pinta-command-code",
       "stageVersion": "0.1.0-rc.1",
       "manifests": [
@@ -1188,6 +1200,18 @@
           "url": "pinta-kiro/0.1.0-rc.1.yaml",
           "sha256": "4d6be1e190f762c5ec309b65a4726d4948282f265f214e56a789e9ba935059a7",
           "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-oh-my-pi",
+      "stageVersion": "0.1.0-rc.2",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.2",
+          "url": "pinta-oh-my-pi/0.1.0-rc.2.yaml",
+          "sha256": "0c24dafa084014b56616f51e438a784d65245f74f76c62e6a7a6926ae3dc1fc3",
+          "minimumRequiredManagerVersion": "0.6.0-rc.66"
         }
       ]
     },
