@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated": "2026-12-26T16:21:28.624Z",
+  "generated": "2026-12-27T11:02:33.156Z",
   "adaptors": [
     {
       "id": "mcp-logger",
@@ -1200,6 +1200,18 @@
           "url": "pinta-kiro/0.1.0-rc.1.yaml",
           "sha256": "4d6be1e190f762c5ec309b65a4726d4948282f265f214e56a789e9ba935059a7",
           "minimumRequiredManagerVersion": "0.6.0-rc.33"
+        }
+      ]
+    },
+    {
+      "id": "pinta-neovate-code",
+      "stageVersion": "0.1.0-rc.3",
+      "manifests": [
+        {
+          "version": "0.1.0-rc.3",
+          "url": "pinta-neovate-code/0.1.0-rc.3.yaml",
+          "sha256": "cce7722d6e01ae3d8f22b44315984f8c5fd2df15386b0ebcdbcbb5ee13614188",
+          "minimumRequiredManagerVersion": "0.6.0-rc.77"
         }
       ]
     },
