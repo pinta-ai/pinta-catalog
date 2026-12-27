@@ -182,6 +182,9 @@
     "pinta-kiro": {
       "0.1.0-rc.1": "0.6.0-rc.33"
     },
+    "pinta-neovate-code": {
+      "0.1.0-rc.3": "0.6.0-rc.77"
+    },
     "pinta-oh-my-pi": {
       "0.1.0-rc.2": "0.6.0-rc.66"
     },
@@ -222,6 +225,7 @@
     "pinta-kilo-code": "0.1.0-rc.1",
     "pinta-kimi-code": "0.1.0-rc.1",
     "pinta-kiro": "0.1.0-rc.1",
+    "pinta-neovate-code": "0.1.0-rc.3",
     "pinta-oh-my-pi": "0.1.0-rc.2",
     "pinta-openhands": "0.1.0-rc.1",
     "pinta-pi": "0.1.0-rc.1",
@@ -244,6 +248,7 @@
     "pinta-kilo-code",
     "pinta-kimi-code",
     "pinta-kiro",
+    "pinta-neovate-code",
     "pinta-oh-my-pi",
     "pinta-openhands",
     "pinta-pi",

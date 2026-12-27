@@ -1,0 +1,21 @@
+schema_version: 1
+id: pinta-neovate-code
+name: Neovate Code
+version: 0.1.0-rc.3
+runtime: node
+artifact:
+  type: npm-tarball
+  url: https://download.pinta.sh/manager/stage/runtime-hooks/pinta-ai-pinta-runtime-hooks-0.1.0-rc.3.tgz
+  sha256: d966b8071d625ee02a112174788ab5efe179d9950ac482edba5b3ecf5929c1b3
+  entrypoint: package/dist/index.cjs
+  size_bytes: 29271
+ingest:
+  via: manager
+  type: neovate-code
+targets:
+  - client: neovate-code
+    install:
+      type: runtime-hooks
+      host: neovate-code
+guard:
+  evaluates: true
