@@ -348,14 +348,14 @@ function saveApprovals(out, operation, candidate) {
 function directoryId(dir) {
   const st = fs.lstatSync(dir, { bigint: true });
   check(st.isDirectory() && st.uid === BigInt(process.getuid()) && (st.mode & 0o7777n) === 0o700n &&
-    fs.realpathSync(dir) === dir, 'Use private 0700 directories for backup');
+    fs.realpathSync(dir) === dir, 'Use private 0700 directories');
   return `${st.dev}:${st.ino}`;
 }
 
 function capacity(root) {
   const { bsize, blocks, bfree, bavail } = fs.statfsSync(root, { bigint: true });
   check([bsize, blocks, bfree, bavail].every(n => typeof n === 'bigint') &&
-    bsize > 0n && blocks > 0n && 0n <= bavail && bavail <= bfree && bfree <= blocks, 'Cannot determine backup space');
+    bsize > 0n && blocks > 0n && 0n <= bavail && bavail <= bfree && bfree <= blocks, 'Cannot determine available space');
   return { bsize, bavail };
 }
 
@@ -456,9 +456,9 @@ function publish(ctx, operation) {
   }
 }
 
-let context;
-try {
-  context = settings(process.argv.slice(2), process.env);
+export { capacity, checkPeriod, directoryId, hex, sync, windowFields };
+
+function main(context) {
   if (context.applying) {
     const operation = signed(context, context.current);
     checkPeriod(context.applyWindow);
@@ -475,15 +475,23 @@ try {
     checkPointer(context);
     process.stdout.write(bytes);
   }
-} catch (error) {
-  if (context?.finalizingBackup) {
-    console.error('Backup outcome uncertain: run check-backup before any retry');
-    process.exitCode = 2;
-  } else if (context?.switched) {
-    console.error('Switch outcome uncertain: check current and the signed receipt before any retry');
-    process.exitCode = 2;
-  } else {
-    console.error('Site switch refused:', error instanceof Refusal ? error.message : 'Check files, store lock and permissions');
-    process.exitCode = 1;
+}
+
+if (import.meta.main) {
+  let context;
+  try {
+    context = settings(process.argv.slice(2), process.env);
+    main(context);
+  } catch (error) {
+    if (context?.finalizingBackup) {
+      console.error('Backup outcome uncertain: run check-backup before any retry');
+      process.exitCode = 2;
+    } else if (context?.switched) {
+      console.error('Switch outcome uncertain: check current and the signed receipt before any retry');
+      process.exitCode = 2;
+    } else {
+      console.error('Site switch refused:', error instanceof Refusal ? error.message : 'Check files, store lock and permissions');
+      process.exitCode = 1;
+    }
   }
 }

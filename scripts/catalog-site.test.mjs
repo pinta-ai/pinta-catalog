@@ -522,6 +522,206 @@ it('reconciles a lost Catalog backup confirmation without a second copy', () => 
 
 const period = ['--apply-window', '2025-01-01T00:00:00Z', '2099-01-01T00:00:00Z'];
 
+async function withTransfer(test) {
+  const { env, ok } = switching();
+  const release = digest(read('media/approval.json'));
+  const transfer = generateKeyPairSync('ed25519');
+  write('transfer.der', transfer.publicKey.export({ format: 'der', type: 'spki' }));
+  const stores = { publish: 'hub', receive: 'site' };
+  for (const dir of ['hub', 'hub/objects', 'hub/published', 'site', 'site/objects', 'site/candidates']) {
+    fs.mkdirSync(file(dir), { mode: 0o700 });
+  }
+  function openssl(...args) {
+    const r = spawnSync('openssl', args, { cwd: root, encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(r.stderr || 'OpenSSL required for the loopback fixture');
+  }
+  const req = ['req', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes'];
+  openssl(...req, '-x509', '-days', '1', '-subj', '/CN=TestRoot', '-addext', 'basicConstraints=critical,CA:TRUE',
+    '-keyout', 'root.key', '-out', 'ca.pem');
+  openssl(...req, '-subj', '/CN=feed.office.internal', '-keyout', 'server.key', '-out', 'request.csr');
+  write('extensions', 'subjectAltName=DNS:feed.office.internal\nbasicConstraints=CA:FALSE\n');
+  openssl('x509', '-req', '-in', 'request.csr', '-CA', 'ca.pem', '-CAkey', 'root.key', '-set_serial', '2',
+    '-days', '1', '-extfile', 'extensions', '-out', 'server.pem');
+
+  const published = `hub/published/${release}/media`;
+  const received = `site/candidates/${release}/media`;
+  const objects = `hub/objects/publish-${release}`;
+  const files = ['approval.json', 'approval.sig',
+    ...Object.keys(JSON.parse(read('media/approval.json')).sizes).map(name => 'mirror/' + name)];
+  const requests = [];
+  const feed = {};
+  const server = Bun.serve({
+    hostname: '127.0.0.1', port: 0, tls: { key: read('server.key'), cert: read('server.pem') },
+    fetch(request) {
+      const url = new URL(request.url);
+      requests.push(url.pathname);
+      const inbox = `/catalog-inbox/${release}/`;
+      const relay = `/catalog-releases/${release}/media/`;
+      const prefix = url.pathname.startsWith(inbox) ? inbox : relay;
+      const name = url.pathname.slice(prefix.length);
+      if (request.method !== 'GET' || request.headers.get('host') !== `feed.office.internal:${server.port}` ||
+          !url.pathname.startsWith(prefix) || url.search || !files.includes(name)) return new Response(null, { status: 404 });
+      const bytes = read(`${prefix === inbox ? 'media' : published}/${name}`);
+      return feed.respond?.(name, bytes) ?? new Response(bytes);
+    },
+  });
+  try {
+    const config = {
+      ...target, ...env, PINTA_CATALOG_APPROVAL_SHA256: release,
+      PINTA_CATALOG_SYNC_ORIGIN: `https://feed.office.internal:${server.port}`,
+      PINTA_CATALOG_SYNC_ADDRESS: '127.0.0.1',
+      PINTA_CATALOG_SYNC_CA_FILE: fs.realpathSync(file('ca.pem')),
+      PINTA_CATALOG_SYNC_CA_SHA256: digest(read('ca.pem')),
+      PINTA_CATALOG_SYNC_KEY_SHA256: digest(read('transfer.der')),
+    };
+    async function invoke(command, role, overrides = {}, options = {}) {
+      const { store = stores[role], window = period, preload } = options;
+      if (preload) write('hook.mjs', `import fs from 'node:fs';\n${preload}`);
+      const child = Bun.spawn([process.execPath, '--no-env-file', ...(preload ? ['--preload', '../hook.mjs'] : []),
+        path.join(import.meta.dir, 'catalog-sync.mjs'), command, role, fs.realpathSync(file(store)),
+        '../trust.der', '../transfer.der', ...(command === 'plan' ? [] : ['../request.json', '../request.sig']),
+        ...window, ...(command === 'apply' ? ['--confirm'] : [])],
+      { cwd: file('checkout'), env: { ...config, ...overrides }, stdout: 'pipe', stderr: 'pipe' });
+      const [status, stdout, stderr] = await Promise.all([
+        child.exited, new Response(child.stdout).text(), new Response(child.stderr).text(),
+      ]);
+      return { status, stdout, stderr };
+    }
+    async function authorize(role, overrides) {
+      const result = await invoke('plan', role, overrides);
+      expect(result.stderr).toBe('');
+      expect(result.status).toBe(0);
+      write('request.json', result.stdout);
+      write('request.sig', sign(null, read('request.json'), transfer.privateKey));
+      return JSON.parse(result.stdout);
+    }
+    await test({ config, invoke, authorize, requests, feed, published, received, objects, release, files, ok });
+  } finally {
+    server.stop(true);
+  }
+}
+
+it('publishes and receives only separately approved onprem Catalog transfers; neither activates the mirror', () =>
+  withTransfer(async ({ invoke, authorize, requests, files, published, received, release, ok, config }) => {
+    const plan = await authorize('publish');
+    expect(plan.approvalSha256).toBe(release);
+    for (const bad of [
+      { PINTA_DEPLOYMENT_MODE: undefined }, { PINTA_DEPLOYMENT_MODE: 'saas' }, { PINTA_DEPLOYMENT_MODE: 'airgap' },
+      { PINTA_CATALOG_SYNC_ORIGIN: 'https://registry.example.com' }, { PINTA_CATALOG_SYNC_ADDRESS: '192.0.2.1' },
+      { PINTA_CATALOG_SYNC_KEY_SHA256: config.PINTA_CATALOG_SWITCH_KEY_SHA256 }, { HTTP_PROXY: 'http://proxy.invalid' },
+    ]) expect((await invoke('plan', 'publish', bad)).status).toBe(1);
+    for (const changed of [
+      { PINTA_CATALOG_SYNC_ADDRESS: '10.1.2.3' }, { PINTA_CATALOG_SYNC_CA_SHA256: digest('other') },
+      { PINTA_CATALOG_REVISION: '42' }, { PINTA_CATALOG_APPROVAL_SHA256: digest('other') },
+    ]) expect((await invoke('apply', 'publish', changed)).status).toBe(1);
+    expect((await invoke('apply', 'receive')).status).toBe(1);
+    expect((await invoke('apply', 'publish', {}, { window: [...period.slice(0, 2), '2098-01-01T00:00:00Z'] })).status).toBe(1);
+    const original = read('request.sig');
+    write('request.sig', sign(null, read('request.json'), privateKey));
+    expect((await invoke('apply', 'publish')).status).toBe(1);
+    write('request.sig', original);
+    fs.renameSync(file('hub/published'), file('prior-published'));
+    fs.mkdirSync(file('hub/published'), { mode: 0o700 });
+    expect((await invoke('apply', 'publish')).status).toBe(1);
+    fs.rmdirSync(file('hub/published'));
+    fs.renameSync(file('prior-published'), file('hub/published'));
+    expect(requests).toEqual([]);
+    expect(fs.readdirSync(file('hub/objects'))).toEqual([]);
+    const attempts = await Promise.all([invoke('apply', 'publish'), invoke('apply', 'publish')]);
+    expect(attempts.find(r => r.status === 0)?.stdout).toBe(`published/${release}/media\n`);
+    expect(requests.sort()).toEqual(files.map(f => `/catalog-inbox/${release}/${f}`).sort());
+    for (const name of files) expect(read(`${published}/${name}`)).toEqual(read(`media/${name}`));
+    expect((await invoke('apply', 'publish')).status).toBe(0);
+    expect((await invoke('check', 'publish')).status).toBe(0);
+    expect((await invoke('apply', 'receive')).status).toBe(1);
+    expect(requests).toHaveLength(files.length);
+    requests.length = 0;
+    await authorize('receive');
+    const copy = await invoke('apply', 'receive');
+    expect(copy.stderr).toBe('');
+    expect(copy.stdout).toBe(`candidates/${release}/media\n`);
+    expect(requests.sort()).toEqual(files.map(f => `/catalog-releases/${release}/media/${f}`).sort());
+    for (const name of files) expect(read(`${received}/${name}`)).toEqual(read(`media/${name}`));
+    expect(ok('status', null, 41).head).toBe('empty');
+    expect(run('catalog-switch', ['plan', 'activate', '../store', '../trust.der', '../switch.der', '../' + received], config).status).toBe(0);
+    write(`${received}/mirror/pinta-sample/1.1.0.tgz`, 'changed');
+    expect((await invoke('check', 'receive')).status).toBe(1);
+    expect((await invoke('apply', 'receive')).status).toBe(1);
+    expect(requests).toHaveLength(files.length);
+    expect(read(`${published}/mirror/pinta-sample/1.1.0.tgz`).toString()).toBe('1.1.0');
+  }), 20000);
+
+it('stops an onprem Catalog transfer before unapproved or oversized content and preserves interrupted attempts', () =>
+  withTransfer(async ({ authorize, invoke, requests, feed, objects, published, config }) => {
+    const other = { PINTA_CATALOG_SYNC_ORIGIN: config.PINTA_CATALOG_SYNC_ORIGIN.replace('feed.', 'other.') };
+    await authorize('publish', other);
+    expect((await invoke('apply', 'publish', other)).status).toBe(1);
+    expect(requests).toEqual([]);
+    fs.renameSync(file(objects), file('wrong-name'));
+    await authorize('publish');
+    const low = await invoke('apply', 'publish', {}, {
+      preload: 'fs.statfsSync = () => ({bsize: 4096n, blocks: 200n, bfree: 80n, bavail: 1n});',
+    });
+    expect(low.stderr).toContain('space');
+    expect(requests.map(p => path.basename(p))).toEqual(['approval.json', 'approval.sig']);
+    expect(fs.readdirSync(file(objects))).toEqual([]);
+    fs.renameSync(file(objects), file('low'));
+    const previous = `hub/published/${digest('previous')}`;
+    fs.mkdirSync(file(previous), { mode: 0o700 });
+    write(`${previous}/keep`, 'original');
+    for (const [name, response] of [
+      ['approval.sig', new Response(Buffer.alloc(64))],
+      ['mirror/index.json', Response.redirect(config.PINTA_CATALOG_SYNC_ORIGIN + '/other')],
+      ['mirror/SHA256SUMS', new Response('short')],
+      ['mirror/pinta-sample/1.1.0.yaml', new Response('wrong')],
+      ['mirror/pinta-sample/1.1.0.tgz', new Response('1.1.9')],
+    ]) {
+      requests.length = 0;
+      feed.respond = file => file === name ? response : undefined;
+      const failed = await invoke('apply', 'publish');
+      expect(failed.status).toBe(1);
+      expect(failed.stdout).toBe('');
+      expect(requests.at(-1)).toEndWith('/' + name);
+      expect(fs.existsSync(file(published))).toBe(false);
+      requests.length = 0;
+      expect((await invoke('apply', 'publish')).status).toBe(1);
+      expect(requests).toEqual([]);
+      fs.renameSync(file(objects), file('aside-' + path.basename(name)));
+    }
+    expect(read(`${previous}/keep`).toString()).toBe('original');
+  }), 20000);
+
+it('halts writes when Catalog transfer authority expires and reconciles late publication offline', () =>
+  withTransfer(async ({ authorize, invoke, requests, published, objects }) => {
+    await authorize('publish');
+    const after = name => `const now = Date.now; Date.now = () => fs.existsSync('../${name}') ? Date.parse('${period[2]}') : now();`;
+    const expired = { preload: after('trust.der') };
+    expect((await invoke('apply', 'publish', {}, expired)).status).toBe(1);
+    expect(requests).toEqual([]);
+    expect(fs.existsSync(file(objects))).toBe(false);
+    const partial = await invoke('apply', 'publish', {}, { preload: after(`${objects}/media/mirror/index.json`) });
+    expect(partial.status).toBe(1);
+    expect(fs.existsSync(file(published))).toBe(false);
+    expect(requests.at(-1)).toEndWith('/index.json');
+    expect(fs.readdirSync(file(`${objects}/media/mirror`))).toEqual(['index.json']);
+    fs.renameSync(file(objects), file('expired'));
+    const race = await invoke('apply', 'publish', {}, { preload: `
+      const link = fs.symlinkSync;
+      fs.symlinkSync = (value, name) => { fs.mkdirSync(name, {mode:0o700}); link(value, name); };` });
+    expect(race.status).toBe(1);
+    expect(race.stdout).toBe('');
+    expect(fs.readdirSync(file(path.dirname(published)))).toEqual([]);
+    fs.rmdirSync(file(path.dirname(published)));
+    fs.renameSync(file(objects), file('competing'));
+    const late = await invoke('apply', 'publish', {}, { preload: after(published) });
+    expect(late.status).toBe(2);
+    expect(late.stdout).toBe('');
+    expect(late.stderr).toContain('check');
+    requests.length = 0;
+    expect((await invoke('check', 'publish', {}, expired)).status).toBe(0);
+    expect(requests).toEqual([]);
+  }), 20000);
+
 it('binds the switch period to the signed plan and distinguishes expiry before and after publication', () => {
   const { invoke, ok, signer, env } = switching();
   const request = (command, window, flags) => invoke(command, 'activate', 41, {}, '../store', { window, flags });

@@ -27,7 +27,8 @@ bun's built-in `Bun.YAML` and `Bun.semver`, so there is nothing to install.
 | `bun run catalog:verify-artifacts` | `catalog:check` + fetch every npm tarball and check `artifact.sha256` |
 | `bun run catalog:export <base-url> <new-directory>` | build an independent, verified stable mirror |
 | `bun --no-env-file run catalog:site prepare / import` | request site approval or verify it into a new, inactive candidate (see below) |
-| `bun --no-env-file run catalog:switch` | review, switch, restore or hand over approval of a site mirror |
+| `bun --no-env-file run catalog:switch` | review, switch, back up, restore or hand over approval of a site mirror |
+| `bun --no-env-file run catalog:sync` | transfer approved stable media to a designated on-prem server or a receiving site |
 | `bun run catalog:test` | test stable selection, explicit Stage approvals, mirror exports, admission and site switching |
 
 ## Export for an internal HTTPS server
@@ -127,6 +128,104 @@ input and retry with a fresh destination. Never reuse an approval number for
 different content. Admission alone has no persistent rollback ledger. Use
 the separate switch procedure below to promote a verified candidate. No
 step changes the hosted catalog or its line tags.
+
+## Transfer through a designated on-prem server
+
+This is an alternative to **manual transport**, not to customer admission
+or activation. Use only with `PINTA_DEPLOYMENT_MODE=onprem`. Keep air-gap
+installations on the offline procedure above. Neither role contacts a public
+catalog, executes packages or changes the serving mirror.
+
+Start with the signed `approval.json`, `approval.sig` and `mirror/` from the
+admission procedure. Use the SHA-256 of the approved `approval.json` bytes
+as `H`. Provision this digest and the installation settings independently.
+The designated server and the site need **different transfer approvals**.
+
+| Role | Private HTTPS source directory | Local result under the approved store |
+|------|--------------------------------|---------------------------------------|
+| `publish` | `/catalog-inbox/H/` | `published/H/media/` |
+| `receive` | `/catalog-releases/H/media/` | `candidates/H/media/` |
+
+1. Use trusted Bun on POSIX and matching `catalog-sync.mjs`, `catalog-site.mjs`
+   and `catalog-switch.mjs` from this revision. Use separate non-root accounts
+   and dedicated local stores, each with exactly `objects/` and either
+   `published/` (hub) or `candidates/` (site). Pre-create these directories as
+   0700, owned by the operator. Use a canonical absolute store path with
+   protected parents, support for relative symlinks and directory sync. Keep
+   stores separate from tools, keys, transfer approval files and switch stores.
+   Exclude other writers, restores and manual edits during the procedure.
+2. Set the admission settings above for this release in a clean environment.
+   No proxy variables, runtime options, TLS overrides or private keys. Add:
+
+   ```bash
+   umask 077
+   export PINTA_DEPLOYMENT_MODE=onprem
+   export PINTA_CATALOG_APPROVAL_SHA256='<H from the register>'
+   export PINTA_CATALOG_SWITCH_KEY_SHA256='<current switch key fingerprint>'
+   export PINTA_CATALOG_SYNC_KEY_SHA256='<independent transfer key fingerprint>'
+   export PINTA_CATALOG_SYNC_ORIGIN=https://inbox.office.internal
+   export PINTA_CATALOG_SYNC_ADDRESS=10.20.30.40
+   export PINTA_CATALOG_SYNC_CA_FILE=/etc/pinta/inbox-root.pem
+   export PINTA_CATALOG_SYNC_CA_SHA256='<SHA-256 of that exact file>'
+   role=publish
+   store=/srv/pinta/catalog-hub
+   admission=/etc/pinta/approval-public.der
+   transfer=/etc/pinta/transfer-public.der
+   ```
+
+   The three authorities must be distinct. The origin is a canonical HTTPS
+   `.internal` origin with no path or trailing slash. The connection goes
+   only to the fixed RFC 1918 IPv4 address or `127.0.0.1` for a local relay.
+   Host and certificate checks use the origin name. Use one approved,
+   self-signed PEM root (at most 64 KiB). Serve exact HTTP 200 files with
+   Content-Length, no compression, ranges or redirects. Restrict access to
+   the inbox to the designated server and to the release feed to approved
+   receivers. These network and server rules are operator responsibilities.
+3. Choose a start and exclusive end in whole-second UTC as in the switch
+   procedure. Use new approval filenames per role. Prepare **offline**:
+
+   ```bash
+   bun --no-env-file scripts/catalog-sync.mjs plan "$role" "$store" \
+     "$admission" "$transfer" --apply-window "$start" "$end" > transfer.json
+   ```
+
+   Review the `pinta.site-adaptor-transfer/v1` target, role, admission
+   digest, authorities, CA and period. `source` binds the full directory URL
+   and address; `destination` binds the host name, UID, store path and the
+   device/inode identities of its three directories. Compare with the
+   independent register, including each host's identity. Keep the plan.
+   Sign its exact bytes including the final LF with the transfer authority
+   and supply the raw 64-byte Ed25519 signature in `transfer.sig`.
+4. Only `apply --confirm` may make requests. It checks admission first,
+   preflights space for a complete copy, verifies the stable index, inventory,
+   manifests and archives and publishes one new relative link after readback.
+
+   ```bash
+   bun --no-env-file scripts/catalog-sync.mjs apply "$role" "$store" \
+     "$admission" "$transfer" transfer.json transfer.sig --apply-window "$start" "$end" --confirm
+   bun --no-env-file scripts/catalog-sync.mjs check "$role" "$store" \
+     "$admission" "$transfer" transfer.json transfer.sig --apply-window "$start" "$end"
+   ```
+
+   Stop on error. `check` never contacts a server and works after expiry.
+   Compare its result path and the approval digest with the register. For
+   `publish`, expose **only** the checked `media/` contents on the restricted
+   release feed above. Do not expose the store, `objects/`, transfer approvals
+   or a directory listing. Then repeat steps 1–4 with `role=receive`, the
+   site store, the internal release feed settings and a fresh signed plan.
+   Use the resulting `candidates/H/media` as a candidate in the separate
+   switch procedure below. A transfer never authorizes a switch.
+
+**Interrupted or repeated runs:** each attempt reserves a private
+`objects/<role>-H` before contacting the server. Repeating a confirmed
+transfer within its approval period rechecks the existing copy without
+downloading. A reservation with no result link blocks further requests,
+even if empty. On refusal (exit 1) stop the scheduler, exclude other writers
+and inspect the register, reservation and result. Quarantine only a proven
+unpublished attempt outside the store before a fresh full transfer under a
+valid approval. Never move a referenced object. On late confirmation
+(exit 2) or a missing response use `check` and reconcile, never retry
+blindly. A damaged or mismatched result is not replaced automatically.
 
 ## Switching or restoring a customer mirror
 

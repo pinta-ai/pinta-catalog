@@ -97,6 +97,10 @@ function approved(media, keyFile, target) {
   const key = publicKey(keyFile, target.keySha256);
   const bytes = read(path.join(media, 'approval.json'), approvalLimit);
   const sig = read(path.join(media, 'approval.sig'), 64);
+  return verifyApproval(key, target, bytes, sig);
+}
+
+export function verifyApproval(key, target, bytes, sig) {
   check(sig.length === 64 && verify(null, bytes, key, sig), 'Invalid catalog approval signature');
   const claims = JSON.parse(bytes.toString('utf8'));
   check(Object.entries(target).every(([key, value]) => claims[key] === value),
@@ -130,10 +134,29 @@ function select(index, version) {
   });
 }
 
-function inspect(mirror, target, indexBytes, sums, output) {
+export function mirrorIndex(indexBytes, target) {
   const index = JSON.parse(indexBytes.toString('utf8'));
   check(encode(index).equals(indexBytes), 'Non-canonical mirror index');
   const selected = select(index, target.managerVersion);
+  return { index, selected };
+}
+
+export function mirrorArtifact(bytes, id, version, target) {
+  const manifest = Bun.YAML.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  const { artifact } = manifest;
+  check(manifest.schema_version === 1 && manifest.id === id && manifest.version === version &&
+    manifest.runtime === 'node' && typeof manifest.name === 'string' && manifest.name.length &&
+    manifest.ingest?.via === 'manager' && typeof manifest.ingest.type === 'string' && manifest.ingest.type &&
+    Array.isArray(manifest.targets) && manifest.targets.length &&
+    manifest.targets.every(t => typeof t.client === 'string' && t.client && typeof t.install?.type === 'string' && t.install.type) &&
+    artifact?.type === 'npm-tarball' && artifact.url === new URL(`${id}/${version}.tgz`, target.catalogUrl).href &&
+    typeof artifact.entrypoint === 'string' && /^package\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/.test(artifact.entrypoint),
+    'Manifest or internal artifact target mismatch');
+  return artifact;
+}
+
+function inspect(mirror, target, indexBytes, sums, output) {
+  const { index, selected } = mirrorIndex(indexBytes, target);
   members(mirror, ['index.json', 'SHA256SUMS', ...selected.map(a => a.id)]);
   const expected = [];
   const sizes = { SHA256SUMS: sums.length };
@@ -150,17 +173,8 @@ function inspect(mirror, target, indexBytes, sums, output) {
     for (const { version, url, sha256 } of manifests) {
       const bytes = read(path.join(mirror, url), 256 * 1024);
       check(digest(bytes) === sha256, 'Manifest differs from approved index');
-      const manifest = Bun.YAML.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      const artifact = mirrorArtifact(bytes, id, version, target);
       const file = `${id}/${version}.tgz`;
-      const { artifact } = manifest;
-      check(manifest.schema_version === 1 && manifest.id === id && manifest.version === version &&
-        manifest.runtime === 'node' && typeof manifest.name === 'string' && manifest.name.length &&
-        manifest.ingest?.via === 'manager' && typeof manifest.ingest.type === 'string' && manifest.ingest.type &&
-        Array.isArray(manifest.targets) && manifest.targets.length &&
-        manifest.targets.every(t => typeof t.client === 'string' && t.client && typeof t.install?.type === 'string' && t.install.type) &&
-        artifact?.type === 'npm-tarball' && artifact.url === new URL(file, target.catalogUrl).href &&
-        typeof artifact.entrypoint === 'string' && /^package\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/.test(artifact.entrypoint),
-        'Manifest or internal artifact target mismatch');
       const archive = read(path.join(mirror, file), 16 * MiB);
       check((artifact.size_bytes === undefined || artifact.size_bytes === archive.length) &&
         digest(archive) === artifact.sha256, 'Archive size or digest mismatch');
@@ -191,7 +205,7 @@ function verifiedCandidate(media, keyFile, target, output) {
   return { ...approval, sums };
 }
 
-export { Refusal, check, digest, encode, inside, members, publicKey, read, targetFrom, verifiedCandidate, write };
+export { Refusal, approvalLimit, check, digest, encode, inside, members, publicKey, read, targetFrom, verifiedCandidate, write };
 
 async function main(args) {
   const [action, folder, keyFile, destination] = args;
