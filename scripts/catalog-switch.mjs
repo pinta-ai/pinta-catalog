@@ -41,13 +41,17 @@ function checkPeriod(window) {
 
 function settings(args, env) {
   const command = args.shift();
-  const backup = command === 'check-backup';
+  const creating = command === 'backup';
+  const detached = command === 'check-backup';
+  const backup = creating || detached;
   const inspecting = command === 'status' || backup;
   const action = inspecting ? null : args.shift();
   const [dir, admission, signing] = args.splice(0, 3);
   const candidate = action === 'activate' ? args.shift() : null;
   const applying = command === 'apply';
+  const destination = creating ? args.shift() : null;
   if (applying) check(args.pop() === '--confirm', 'Explicit switch confirmation required');
+  if (creating) check(destination && args.pop() === '--confirm', 'Expected backup root and --confirm');
   let applyWindow;
   const index = args.indexOf('--apply-window');
   if (index !== -1) {
@@ -62,7 +66,7 @@ function settings(args, env) {
   check(dir && admission && signing && (inspecting ||
     ((applying || command === 'plan') && (handover(action) || action === 'rollback' || (action === 'activate' && candidate)))) &&
     args.length === (applying ? 2 + extras : 0),
-    'Expected status | check-backup | plan/apply activate/rollback/handover-switch/handover-admission, store, admission key, switch key, candidate (activate only), plan + signatures + --confirm (apply only)');
+    'Expected status | backup | check-backup | plan/apply activate/rollback/handover-switch/handover-admission, store, admission key, switch key, candidate (activate only), plan + signatures + --confirm (apply only)');
   const target = targetFrom(env);
   const { PINTA_CATALOG_HEAD: head, PINTA_CATALOG_SWITCH_KEY_SHA256: switchKeySha256 } = env;
   check((head === 'empty' || hex(head)) && hex(switchKeySha256) && switchKeySha256 !== target.keySha256,
@@ -71,9 +75,12 @@ function settings(args, env) {
     'Requires a local POSIX filesystem');
   const store = owned(dir);
   // Only a read-only backup check can use the original path pin from the register.
-  const storeSha256 = backup ? env.PINTA_CATALOG_STORE_SHA256 : digest(store);
-  if (backup) check(head !== 'empty' && hex(storeSha256) && storeSha256 !== digest(store),
+  const storeSha256 = detached ? env.PINTA_CATALOG_STORE_SHA256 : digest(store);
+  if (detached) check(head !== 'empty' && hex(storeSha256) && storeSha256 !== digest(store),
     'Supply the original store fingerprint, a confirmed head and a separate backup');
+  if (creating) check(head !== 'empty' && env.PINTA_CATALOG_STORE_SHA256 === storeSha256,
+    'Back up the original registered store at a confirmed head');
+  const root = creating ? owned(destination) : null;
   const source = candidate && owned(candidate);
   const checkout = fs.realpathSync(path.resolve(import.meta.dir, '..'));
   check(!inside(store, checkout) && !inside(checkout, store) &&
@@ -81,7 +88,8 @@ function settings(args, env) {
     'Keep the store, candidate and checkout separate');
   for (const file of [admission, signing, ...args]) {
     const real = fs.realpathSync(file);
-    check(!inside(real, store) && (!source || !inside(real, source)), 'Provide independent keys and approval files');
+    check(!inside(real, store) && (!source || !inside(real, source)) && (!root || !inside(real, root)),
+      'Provide independent keys and approval files');
   }
   publicKey(admission, target.keySha256);
   publicKey(signing, switchKeySha256);
@@ -99,6 +107,11 @@ function settings(args, env) {
     check(!inside(archive, store) && !inside(store, archive) && !inside(archive, checkout) && !inside(checkout, archive) &&
       (!source || (!inside(archive, source) && !inside(source, archive))), 'Keep the key archive separate');
   }
+  if (creating) {
+    for (const other of [store, checkout, archive]) {
+      check(!other || (!inside(other, root) && !inside(root, other)), 'Keep the backup root separate');
+    }
+  }
   function keyFile(pin) {
     check(hex(pin), 'Invalid public key fingerprint');
     if (archive) return path.join(archive, `${pin}.der`);
@@ -113,7 +126,7 @@ function settings(args, env) {
     site: { ...site, keySha256: keys.admission }, switchKeySha256: keys.signing, storeSha256,
   });
   return { store, head, target, identity, initial: archive ? initial : current, current, keyFile,
-    source, action, applying, backup, args, applyWindow, nextKeySha256 };
+    source, action, applying, backup, root, args, applyWindow, nextKeySha256 };
 }
 
 function signed(ctx, keys, dir) {
@@ -216,9 +229,10 @@ function verifyCopy(ctx, dir, pin, revision, output) {
   return verifiedCandidate(dir, ctx.keyFile(pin), { ...ctx.target, revision, keySha256: pin }, output);
 }
 
-function history(ctx) {
+function history(ctx, { measure, copyTo } = {}) {
   checkPointer(ctx);
   const expected = ctx.applying ? ['.switch'] : [];
+  if (ctx.pending) expected.push('.pending');
   if (ctx.head !== 'empty') expected.push('current');
   const seen = new Set();
   let id = ctx.head;
@@ -248,8 +262,11 @@ function history(ctx) {
     const step = transition(ctx, state, plan, plan.to, sums);
     check(step.bytes.equals(receipt.bytes), 'Inconsistent switch history or installation');
     if (id === ctx.head || ctx.backup) {
-      const snapshot = verifyCopy(ctx, source, step.admission, plan.to.revision);
+      const out = copyTo && prepareSnapshot(path.join(copyTo, folder(id)));
+      const snapshot = verifyCopy(ctx, source, step.admission, plan.to.revision, out?.mirror);
       check(same(describe(snapshot), plan.to), 'Snapshot approval differs from its switch');
+      measure?.(receipt, snapshot);
+      if (out) saveApprovals(out, receipt, snapshot);
     }
     if (handover(plan.action)) {
       state.keys[plan.action === 'handover-switch' ? 'signing' : 'admission'] = plan.nextKeySha256;
@@ -265,16 +282,19 @@ function history(ctx) {
   return state;
 }
 
+function status(ctx, options) {
+  const state = history(ctx, options);
+  const active = state.active?.to ?? null;
+  check(!active || ctx.target.revision === active.revision, 'Unexpected active revision');
+  const result = { head: ctx.head, highWater: state.highWater, active };
+  if (state.windowed) result.activeKeySha256 = state.active.admission;
+  if (ctx.backup) result.verifiedSnapshots = state.snapshots;
+  checkPointer(ctx);
+  return encode(result);
+}
+
 function review(ctx, output) {
   const state = history(ctx);
-  const from = state.active?.to ?? null;
-  if (!ctx.action) {
-    check(!from || ctx.target.revision === from.revision, 'Unexpected active revision');
-    const status = { head: ctx.head, highWater: state.highWater, active: from };
-    if (state.windowed) status.activeKeySha256 = state.active.admission;
-    if (ctx.backup) status.verifiedSnapshots = state.snapshots;
-    return { bytes: encode(status) };
-  }
   const saved = recorded(state, ctx.action, ctx.target.revision);
   if (handover(ctx.action) && state.rollback) {
     const { source, admission, to } = state.rollback;
@@ -309,27 +329,108 @@ function flushTree(dir) {
   sync(dir);
 }
 
+function prepareSnapshot(dir) {
+  const candidate = path.join(dir, 'candidate');
+  const mirror = path.join(candidate, 'mirror');
+  mkdir(dir);
+  mkdir(candidate);
+  mkdir(mirror);
+  return { dir, candidate, mirror };
+}
+
+function saveApprovals(out, operation, candidate) {
+  write(path.join(out.candidate, 'approval.json'), candidate.bytes);
+  write(path.join(out.candidate, 'approval.sig'), candidate.sig);
+  write(path.join(out.dir, 'operation.json'), operation.bytes);
+  for (const [name, signature] of operation.signatures) write(path.join(out.dir, name), signature);
+}
+
+function directoryId(dir) {
+  const st = fs.lstatSync(dir, { bigint: true });
+  check(st.isDirectory() && st.uid === BigInt(process.getuid()) && (st.mode & 0o7777n) === 0o700n &&
+    fs.realpathSync(dir) === dir, 'Use private 0700 directories for backup');
+  return `${st.dev}:${st.ino}`;
+}
+
+function capacity(root) {
+  const { bsize, blocks, bfree, bavail } = fs.statfsSync(root, { bigint: true });
+  check([bsize, blocks, bfree, bavail].every(n => typeof n === 'bigint') &&
+    bsize > 0n && blocks > 0n && 0n <= bavail && bavail <= bfree && bfree <= blocks, 'Cannot determine backup space');
+  return { bsize, bavail };
+}
+
+function backup(ctx) {
+  const { root, store, head } = ctx;
+  const target = path.join(root, head);
+  const marker = path.join(target, '.pending');
+  const parent = directoryId(root);
+  const original = directoryId(store);
+  check(!root.split(path.sep).some(name => name === '.pending' || hex(name)) &&
+    fs.readdirSync(root, { withFileTypes: true }).every(entry =>
+      entry.isDirectory() && hex(entry.name) && entry.name !== head), 'Use a dedicated backup root without this head');
+
+  // Count each verified file in whole blocks, plus directories and the link.
+  const { bsize } = capacity(root);
+  let required = 3n;
+  function measure(operation, snapshot) {
+    required += 3n + BigInt(snapshot.claims.selected.length);
+    const sizes = [operation.bytes.length, ...operation.signatures.map(([, sig]) => sig.length),
+      snapshot.bytes.length, snapshot.sig.length, ...Object.values(snapshot.claims.sizes)];
+    for (const size of sizes) required += (BigInt(size) + bsize - 1n) / bsize;
+  }
+  const receipt = status(ctx, { measure });
+  const available = capacity(root);
+  check(available.bsize === bsize && available.bavail >= required, 'Insufficient space for a complete backup');
+
+  function confirm() {
+    check(directoryId(root) === parent && directoryId(store) === original &&
+      !fs.lstatSync(path.join(store, '.switch'), { throwIfNoEntry: false }), 'Store busy or backup location changed');
+    checkPointer(ctx);
+  }
+  confirm();
+  // Never rename over a competing directory. A crash must leave a copy
+  // that ordinary detached readers reject until verification is complete.
+  mkdir(target);
+  const reservation = directoryId(target);
+  mkdir(marker);
+  const pending = directoryId(marker);
+  sync(target);
+  sync(root);
+  function reserved() {
+    confirm();
+    check(directoryId(target) === reservation && directoryId(marker) === pending, 'Backup reservation changed');
+  }
+  reserved();
+  check(status(ctx, { copyTo: target }).equals(receipt), 'Store changed during backup');
+  flushTree(target);
+  fs.symlinkSync(pointer(head), path.join(target, 'current'));
+  sync(target);
+  reserved();
+  const copy = { ...ctx, store: target, root: undefined };
+  check(status({ ...copy, pending: true }).equals(receipt), 'Backup readback failed');
+  reserved();
+  ctx.finalizingBackup = true;
+  fs.rmdirSync(marker);
+  sync(target);
+  check(status(copy).equals(receipt) && directoryId(target) === reservation, 'Backup confirmation failed');
+  confirm();
+  return receipt;
+}
+
 function publish(ctx, operation) {
   const lock = path.join(ctx.store, '.switch');
   const staged = path.join(lock, 'snapshot');
-  const dest = path.join(staged, 'candidate');
-  const mirror = path.join(dest, 'mirror');
   const next = path.join(ctx.store, folder(operation.id));
   const link = path.join(lock, 'next');
   mkdir(lock);
   try {
-    mkdir(staged);
-    mkdir(dest);
-    mkdir(mirror);
-    const { candidate, bytes, pin } = review(ctx, mirror);
+    const out = prepareSnapshot(staged);
+    const { candidate, bytes, pin } = review(ctx, out.mirror);
     check(operation.bytes.equals(bytes), 'Stale or mismatched switch approval');
-    write(path.join(dest, 'approval.json'), candidate.bytes);
-    write(path.join(dest, 'approval.sig'), candidate.sig);
-    write(path.join(staged, 'operation.json'), bytes);
-    for (const [name, signature] of operation.signatures) write(path.join(staged, name), signature);
+    saveApprovals(out, operation, candidate);
     flushTree(staged);
     check(signed(ctx, ctx.current, staged).id === operation.id &&
-      verifyCopy(ctx, dest, pin, ctx.target.revision).bytes.equals(candidate.bytes), 'Release readback failed');
+      verifyCopy(ctx, out.candidate, pin, ctx.target.revision).bytes.equals(candidate.bytes), 'Release readback failed');
     fs.symlinkSync(pointer(operation.id), link);
     check(!fs.lstatSync(next, { throwIfNoEntry: false }), 'Release already exists');
     checkPeriod(ctx.applyWindow);
@@ -364,13 +465,21 @@ try {
     publish(context, operation);
     checkPeriod(context.applyWindow);
     console.log(JSON.stringify({ head: operation.id, revision: context.target.revision, action: context.action }));
+  } else if (context.root) {
+    const receipt = backup(context);
+    check(fs.writeSync(1, receipt) === receipt.length, 'Incomplete backup response');
+  } else if (!context.action) {
+    process.stdout.write(status(context));
   } else {
     const { bytes } = review(context);
     checkPointer(context);
     process.stdout.write(bytes);
   }
 } catch (error) {
-  if (context?.switched) {
+  if (context?.finalizingBackup) {
+    console.error('Backup outcome uncertain: run check-backup before any retry');
+    process.exitCode = 2;
+  } else if (context?.switched) {
     console.error('Switch outcome uncertain: check current and the signed receipt before any retry');
     process.exitCode = 2;
   } else {

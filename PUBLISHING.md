@@ -311,9 +311,43 @@ with its original key (`activeKeySha256`), including after rollback. Keep
 the corresponding Manager approval pin and public key for that release.
 Never change a client's trust settings solely because a server key changed.
 
+### Create a verified backup before a switch
+
+Pause all writers, including restores. Use the settings for `status` at the
+**confirmed** head and active revision, not the proposed destination. Keep
+the public keys, original pins, key archive and independent register outside
+the backup. Provision a dedicated, operator-owned 0700 backup root on a
+local POSIX filesystem, separate from the store, tools, candidates and key
+directories. Protect its parents. Use an empty root or one containing only
+previous backup directories named by head. Never nest it under a head or
+`.pending` directory.
+
+```bash
+export PINTA_CATALOG_STORE_SHA256='<registered original store path fingerprint>'
+backups=/backups/pinta/catalog
+bun --no-env-file scripts/catalog-switch.mjs backup \
+  "$store" "$admission" "$switch" "$backups" --confirm
+```
+
+The command checks every release, including inactive archives and handover
+signatures, and estimates free space in whole blocks before reserving
+`$backups/$PINTA_CATALOG_HEAD`. Leave room for metadata and quotas: this is
+not a space reservation. It creates a full, independent copy, verifies it
+before removing its `.pending` marker and checks the published copy again.
+It never switches `current` in the original store, copies keys, overwrites
+an existing directory or removes old backups.
+
+Compare the returned `head`, `highWater`, `active`, `verifiedSnapshots` and
+where present `activeKeySha256` with the register. On interruption or exit
+1, preserve the partial directory for investigation; never remove a marker
+to make it usable. On exit 2 or a lost response, **do not repeat the copy**.
+Run `check-backup` below on `"$backups/$PINTA_CATALOG_HEAD"` and reconcile
+before proceeding. Keep a verified copy on independent storage.
+
 ### Check a detached backup before recovery
 
-Pause writers and copy the complete store to a separate, private directory.
+Use the completed backup above, or pause writers and manually copy the
+complete store to a separate, private directory.
 Preserve the relative `current` symlink, every `release-*` directory and
 permissions. Do not follow links, hard-link files or put keys in the copy.
 Use a completed, immutable copy, not a live store or a backup still in progress.
@@ -339,7 +373,7 @@ stop. For an authorized recovery, restore only to the original path and
 repeat the normal `status`, HTTPS and pilot checks before resuming service.
 The backup fingerprint cannot redirect `status`, `plan` or `apply`.
 
-### Interruption or failure
+### Switch interruption or failure
 
 * Exit 1 indicates refusal before confirmed publication. Resolve the
   reported problem, compare with the register and review again.

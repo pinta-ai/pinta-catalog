@@ -265,7 +265,8 @@ function switching(mode = 'onprem') {
       command, ...(action ? [action] : []), store, '../trust.der', '../switch.der',
       ...(action === 'activate' ? ['../candidate'] : []),
       ...(command === 'apply' ? ['../plan.json', '../plan.sig', ...(options.signatures ?? [])] : []),
-      ...(options.window ?? []), ...(command === 'apply' ? ['--confirm'] : []),
+      ...(command === 'backup' ? [options.root ?? '../backups'] : []),
+      ...(options.window ?? []), ...(command === 'apply' || command === 'backup' ? ['--confirm'] : []),
     ], { ...env, PINTA_CATALOG_REVISION: String(revision), ...overrides }, options.flags);
   }
   function ok(...args) {
@@ -384,6 +385,139 @@ it.each(['onprem', 'airgap'])('checks every signed %s backup snapshot without th
   expect(check().status).toBe(1);
   expect(fs.readlinkSync(file('backup/current'))).toBe(pointer);
   expect(fs.existsSync(file('store'))).toBe(false);
+});
+
+function backupFixture() {
+  const { invoke, plan, apply, next, env } = switching();
+  const first = plan('activate', 41);
+  const old = apply('activate', 41);
+  next(42, addStableRelease);
+  const latest = plan('activate', 42);
+  const head = apply('activate', 42);
+  const pin = { PINTA_CATALOG_STORE_SHA256: first.identity.storeSha256 };
+  fs.mkdirSync(file('backups'), { mode: 0o700 });
+  const dest = `backups/${head}`;
+  function backup(overrides = {}, root, fixture) {
+    if (fixture) write('io.mjs', `import fs from 'node:fs'; const dest = fs.realpathSync('../backups') + '/${head}';\n${fixture}`);
+    return invoke('backup', null, 42, { ...pin, ...overrides }, '../store',
+      { root, flags: fixture ? ['--preload', '../io.mjs'] : [] });
+  }
+  const verify = () => invoke('check-backup', null, 42, pin, `../${dest}`);
+  return { old, head, dest, pin, env, backup, verify, active: latest.to };
+}
+
+it('backs up a confirmed store only after checking inactive files, space and a separate private root', () => {
+  const { old, head, dest, pin, env, backup, verify, active } = backupFixture();
+  const pointer = fs.readlinkSync(file('store/current'));
+  const archive = `release-${old}/candidate/mirror/pinta-sample/1.1.0.tgz`;
+  const original = read(`store/${archive}`);
+  expect(run('catalog-switch', ['backup', '../store', '../trust.der', '../switch.der', '../backups'],
+    { ...env, ...pin, PINTA_CATALOG_REVISION: '42' }).status).toBe(1);
+  for (const overrides of [
+    { PINTA_DEPLOYMENT_MODE: 'saas' }, { PINTA_DEPLOYMENT_MODE: undefined }, { PINTA_CATALOG_HEAD: old },
+    { PINTA_CATALOG_REVISION: '41' }, { PINTA_CATALOG_STORE_SHA256: undefined }, { PINTA_CATALOG_STORE_SHA256: digest('elsewhere') },
+  ]) expect(backup(overrides).status).toBe(1);
+  fs.mkdirSync(file('shared'), { mode: 0o700 });
+  fs.chmodSync(file('shared'), 0o755);
+  fs.symlinkSync('backups', file('alias'));
+  for (const dir of ['../store', '../store/current', '../candidate', '../shared', '../alias', '.', '..']) {
+    expect(backup({}, dir).status).toBe(1);
+  }
+  fs.mkdirSync(file('store/.switch'));
+  expect(backup().status).toBe(1);
+  fs.rmdirSync(file('store/.switch'));
+  write(`store/${archive}`, 'bad');
+  expect(backup().stderr).toContain('Archive size or digest mismatch');
+  write(`store/${archive}`, original);
+  const low = backup({}, undefined, `
+    let available = 990n;
+    fs.statfsSync = () => {
+      const bavail = available;
+      available = 16n;
+      return { bsize: 4096n, blocks: 1000n, bfree: 990n, bavail };
+    };`);
+  expect(low.status).toBe(1);
+  expect(low.stderr).toContain('space');
+  expect(fs.readdirSync(file('backups'))).toEqual([]);
+
+  const result = backup();
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual({ head, highWater: 42, active, verifiedSnapshots: 2 });
+  expect(fs.readlinkSync(file('store/current'))).toBe(pointer);
+  expect(fs.readlinkSync(file(`${dest}/current`))).toBe(pointer);
+  expect(fs.lstatSync(file(dest)).mode & 0o777).toBe(0o700);
+  expect(fs.readdirSync(file(dest)).sort()).toEqual(fs.readdirSync(file('store')).sort());
+  expect(backup().status).toBe(1);
+  write(`store/${archive}`, 'source no longer available');
+  fs.renameSync(file('store'), file('offline'));
+  expect(read(`${dest}/${archive}`)).toEqual(original);
+  expect(verify().stdout).toBe(result.stdout);
+});
+
+it('never replaces a competing directory or accepts an interrupted Catalog backup', () => {
+  const { dest, backup, verify } = backupFixture();
+  fs.mkdirSync(file('other'), { mode: 0o700 });
+  const other = fs.statSync(file('other')).ino;
+  const race = backup({}, undefined, `
+    const mkdir = fs.mkdirSync;
+    fs.mkdirSync = (name, options) => {
+      if (name === dest) fs.renameSync('../other', name);
+      return mkdir(name, options);
+    };`);
+  expect(race.status).toBe(1);
+  expect(fs.statSync(file(dest)).ino).toBe(other);
+  expect(fs.readdirSync(file(dest))).toEqual([]);
+  fs.renameSync(file(dest), file('other'));
+  const busy = backup({}, undefined, `
+    const sync = fs.fsyncSync;
+    fs.fsyncSync = fd => {
+      sync(fd);
+      if (fs.fstatSync(fd).isFile() && !fs.existsSync('../store/.switch')) fs.mkdirSync('../store/.switch');
+    };`);
+  expect(busy.status).toBe(1);
+  expect(busy.stdout).toBe('');
+  fs.rmdirSync(file('store/.switch'));
+  expect(verify().status).toBe(1);
+  fs.renameSync(file(dest), file('busy'));
+  const damaged = backup({}, undefined, `
+    const link = fs.symlinkSync;
+    fs.symlinkSync = (value, name) => {
+      link(value, name);
+      fs.writeFileSync(dest + '/current/index.json', 'short copy');
+    };`);
+  expect(damaged.status).toBe(1);
+  expect(damaged.stdout).toBe('');
+  expect(fs.existsSync(file(`${dest}/.pending`))).toBe(true);
+  fs.renameSync(file(dest), file('damaged'));
+  const stop = backup({}, undefined, 'fs.rmdirSync = () => process.exit(72);');
+  expect(stop.status).toBe(72);
+  expect(fs.readlinkSync(file(`${dest}/current`))).toBe(fs.readlinkSync(file('store/current')));
+  expect(verify().status).toBe(1);
+  expect(backup().status).toBe(1);
+  expect(backup({}, `../${dest}/.pending`).status).toBe(1);
+  expect(fs.readdirSync(file(`${dest}/.pending`))).toEqual([]);
+});
+
+it('reconciles a lost Catalog backup confirmation without a second copy', () => {
+  const { head, dest, backup, verify } = backupFixture();
+  const late = backup({}, undefined, `
+    const remove = fs.rmdirSync;
+    fs.rmdirSync = name => { remove(name); throw new Error('confirmation lost'); };`);
+  expect(late.status).toBe(2);
+  expect(late.stderr).toContain('check-backup');
+  expect(late.stdout).toBe('');
+  const copy = fs.statSync(file(dest)).ino;
+  expect(JSON.parse(verify().stdout).head).toBe(head);
+  expect(backup().status).toBe(1);
+  expect(fs.statSync(file(dest)).ino).toBe(copy);
+  fs.renameSync(file(dest), file('verified'));
+  const changed = backup({}, undefined, `
+    const remove = fs.rmdirSync;
+    fs.rmdirSync = name => { remove(name); fs.unlinkSync(dest + '/current/SHA256SUMS'); };`);
+  expect(changed.status).toBe(2);
+  expect(changed.stdout).toBe('');
+  expect(verify().status).toBe(1);
 });
 
 const period = ['--apply-window', '2025-01-01T00:00:00Z', '2099-01-01T00:00:00Z'];
@@ -522,15 +656,20 @@ it.each(['onprem', 'airgap'])('retains %s history and rollback across switch and
   expect(changed.activeKeySha256).toBe(admission.hash);
   expect(changed.to.approvalSha256).toBe(digest(read('candidate/approval.json')));
   expect(commit('rollback', 41, signing.privateKey).to).toEqual(first.to);
-  fs.renameSync(file('store'), file('backup'));
-  const verified = ok('check-backup', null, 41, pin, '../backup');
+  fs.mkdirSync(file('backups'), { mode: 0o700 });
+  expect(invoke('backup', null, 41, pin, '../store', { root: '../keys' }).status).toBe(1);
+  const saved = ok('backup', null, 41, pin);
+  const copy = `backups/${env.PINTA_CATALOG_HEAD}`;
+  fs.renameSync(file('store'), file('offline'));
+  const verified = ok('check-backup', null, 41, pin, `../${copy}`);
+  expect(verified).toEqual(saved);
   expect(verified.verifiedSnapshots).toBe(7);
   expect(verified.highWater).toBe(44);
   expect(verified.activeKeySha256).toBe(oldAdmission);
   expect(verified.active).toEqual(first.to);
-  expect(read(`backup/release-${original}/operation.json`)).toEqual(Buffer.from(JSON.stringify(first, null, 2) + '\n'));
-  write(`backup/release-${handover}/incoming.sig`, Buffer.alloc(64));
-  expect(invoke('check-backup', null, 41, pin, '../backup').status).toBe(1);
+  expect(read(`${copy}/release-${original}/operation.json`)).toEqual(Buffer.from(JSON.stringify(first, null, 2) + '\n'));
+  write(`${copy}/release-${handover}/incoming.sig`, Buffer.alloc(64));
+  expect(invoke('check-backup', null, 41, pin, `../${copy}`).status).toBe(1);
 }, 15000);
 
 it('requires separate switch authority for the exact site, store, candidate and operation', () => {
