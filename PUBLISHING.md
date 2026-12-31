@@ -27,7 +27,7 @@ bun's built-in `Bun.YAML` and `Bun.semver`, so there is nothing to install.
 | `bun run catalog:verify-artifacts` | `catalog:check` + fetch every npm tarball and check `artifact.sha256` |
 | `bun run catalog:export <base-url> <new-directory>` | build an independent, verified stable mirror |
 | `bun --no-env-file run catalog:site prepare / import` | request site approval or verify it into a new, inactive candidate (see below) |
-| `bun --no-env-file run catalog:switch` | review, switch or restore a site mirror with separate operator approval |
+| `bun --no-env-file run catalog:switch` | review, switch, restore or hand over approval of a site mirror |
 | `bun run catalog:test` | test stable selection, explicit Stage approvals, mirror exports, admission and site switching |
 
 ## Export for an internal HTTPS server
@@ -237,6 +237,80 @@ Verify and record the **new rollback head** as above. The active revision
 is 41, the maximum remains 42 and the next activation must exceed 42.
 Rollback cannot be chained. The original candidate is not consulted.
 
+### Limit an approval to a local time window
+
+The examples above use the original v1 format. For a dated decision, add
+`--apply-window "$start" "$end"` to **both** `plan` and `apply`, at the
+end of the arguments but before `--confirm`. The two values are strict UTC
+timestamps with whole seconds (`YYYY-MM-DDTHH:MM:SSZ`), agreed independently.
+The operator must have a trusted local clock. No time service is contacted.
+
+Review and sign the resulting `pinta.site-adaptor-switch/v2` bytes including
+`applyWindow` and `activeKeySha256`. A plan can be prepared in advance.
+Apply requires `start <= now < end`, including immediately before replacing
+`current`. Expiry during final confirmation means **unconfirmed** (exit 2):
+reconcile the visible head, never retry blindly. Expiry does not shut down
+an accepted mirror or prevent reading its receipts or backup.
+
+**One-way opt-in per store:** after the first dated decision, every subsequent
+activation, rollback and handover requires a new dated approval. Upgrade all
+operator and recovery tools first. Undated stores can still use v1; existing
+operation bytes, admission files, Manager packages and the hosted index are
+unchanged.
+
+### Hand over one approval role offline
+
+Only use this for a **planned** key change with an active mirror. It is not
+lost-key recovery. Pause serving and writers as for a switch. Keep the
+last confirmed head, current revision and **current** public keys for plan
+and apply. Back up the store and independent register first. Each handover
+persistence step consumes another full snapshot but changes no mirror files,
+admission number, high-water mark or preceding rollback choice.
+
+Keep an independent, operator-owned 0700 directory outside the checkout,
+store, candidates and transfer. Put the original, every intervening, current
+and incoming **public** DER key there as `<lowercase SHA-256>.der`. Provision
+the fingerprints separately, not from the archive or receipts. Keep the
+following settings for all later switches, status and backup checks:
+
+```bash
+export PINTA_CATALOG_KEY_ARCHIVE=/etc/pinta/catalog-public
+export PINTA_CATALOG_INITIAL_KEY_SHA256='<first admission key fingerprint>'
+export PINTA_CATALOG_INITIAL_SWITCH_KEY_SHA256='<first switch key fingerprint>'
+```
+
+Set `start` and `end` as above. Use one action and one new key, never a
+current or retired key from either role. The example changes the switch
+authority. Verify the plan's current identity, prior head, unchanged
+`from`/`to`, file list, period and `nextKeySha256`. Register its digest as
+pending before signing.
+
+```bash
+export PINTA_CATALOG_NEXT_KEY_SHA256='<incoming public key fingerprint>'
+bun --no-env-file scripts/catalog-switch.mjs plan handover-switch \
+  "$store" "$admission" "$switch" --apply-window "$start" "$end" > switch-key.json
+# Stop for review. Both authorities sign the exact same file, including LF.
+bun --no-env-file scripts/catalog-switch.mjs apply handover-switch \
+  "$store" "$admission" "$switch" switch-key.json switch.sig incoming.sig \
+  --apply-window "$start" "$end" --confirm
+```
+
+For the admission authority use `handover-admission` instead in both
+commands, fresh files and a fresh approval. Three raw signatures over the
+same plan are required, in this order: current switch, incoming admission,
+**current admission**. Supply the third file after `incoming.sig` and before
+`--apply-window`. No private key is an input to the tool.
+
+After applying, unset `PINTA_CATALOG_NEXT_KEY_SHA256`. Check the pending
+head with `status` using the new **current** fingerprint and matching
+positional key for the changed role only. Keep the original pins unchanged.
+Confirm the new head and current keys together in the register only after
+reconciliation. A handover never authorizes a different release. New
+activations require the current admission key; a retained release is checked
+with its original key (`activeKeySha256`), including after rollback. Keep
+the corresponding Manager approval pin and public key for that release.
+Never change a client's trust settings solely because a server key changed.
+
 ### Check a detached backup before recovery
 
 Pause writers and copy the complete store to a separate, private directory.
@@ -244,8 +318,10 @@ Preserve the relative `current` symlink, every `release-*` directory and
 permissions. Do not follow links, hard-link files or put keys in the copy.
 Use a completed, immutable copy, not a live store or a backup still in progress.
 
-Use the original site settings, both trusted public keys and **independent
-register** values, never values taken from the copy. Set `PINTA_CATALOG_HEAD`
+Use the original site settings, the two registered public keys at the
+confirmed head and, after handover, the original fingerprints and independent
+key archive. Use **independent register** values, never values taken from
+the copy. Set `PINTA_CATALOG_HEAD`
 to the last confirmed operation hash and `PINTA_CATALOG_REVISION` to its
 active revision (41, not 42, after the rollback above).
 
@@ -281,9 +357,10 @@ The backup fingerprint cannot redirect `status`, `plan` or `apply`.
   to accept old media. A filesystem alone cannot detect a simultaneous
   rewind of both storage and the external register.
 
-This does not rotate or expire keys, enforce signatures on devices,
-qualify host applications, or update Manager itself, detection data or
-policies. The serving and switching hosts remain trusted.
+This does not issue or automatically expire keys, provide emergency
+revocation, provision devices, qualify host applications, or update Manager
+itself, detection data or policies. The serving and switching hosts remain
+trusted.
 
 ## Add / update an adaptor version (the happy path)
 
