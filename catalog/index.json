@@ -1,12 +1,18 @@
 {
   "schema_version": 1,
-  "generated": "2026-12-31T02:39:04.983Z",
+  "generated": "2026-12-31T13:22:15.246Z",
   "adaptors": [
     {
       "id": "mcp-logger",
       "latest": "0.4.2",
-      "stageVersion": "0.4.3-dev.1351",
+      "stageVersion": "0.4.3-dev.1907",
       "manifests": [
+        {
+          "version": "0.4.3-dev.1907",
+          "url": "mcp-logger/0.4.3-dev.1907.yaml",
+          "sha256": "939f1f510abd66d926e6570463ffd873799291d1d532c9f4940341b4df6a143b",
+          "minimumRequiredManagerVersion": "0.2.2"
+        },
         {
           "version": "0.4.3-dev.1351",
           "url": "mcp-logger/0.4.3-dev.1351.yaml",
