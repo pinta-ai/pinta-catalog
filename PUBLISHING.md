@@ -27,7 +27,8 @@ bun's built-in `Bun.YAML` and `Bun.semver`, so there is nothing to install.
 | `bun run catalog:verify-artifacts` | `catalog:check` + fetch every npm tarball and check `artifact.sha256` |
 | `bun run catalog:export <base-url> <new-directory>` | build an independent, verified stable mirror |
 | `bun --no-env-file run catalog:site prepare / import` | request site approval or verify it into a new, inactive candidate (see below) |
-| `bun run catalog:test` | test stable selection, explicit Stage approvals, mirror exports and site admission |
+| `bun --no-env-file run catalog:switch` | review, switch or restore a site mirror with separate operator approval |
+| `bun run catalog:test` | test stable selection, explicit Stage approvals, mirror exports, admission and site switching |
 
 ## Export for an internal HTTPS server
 
@@ -123,10 +124,139 @@ signature private; only `rev-41/mirror/` is eligible for a separate serving
 decision. On refusal or interruption leave the current server untouched.
 Quarantine any incomplete directory or `.site-import-*` remnant, correct the
 input and retry with a fresh destination. Never reuse an approval number for
-different content. The exact expected revision is not a persistent rollback
-ledger. Key rotation, revocation, expiry, activation, device-side signature
-enforcement, client compatibility and updates to detection data or policies
-are separate controls. No step changes the hosted catalog or its line tags.
+different content. Admission alone has no persistent rollback ledger. Use
+the separate switch procedure below to promote a verified candidate. No
+step changes the hosted catalog or its line tags.
+
+## Switching or restoring a customer mirror
+
+This opt-in tool is for **one installation, one stable Manager version and
+one operator-owned local POSIX store**. It uses `scripts/catalog-switch.mjs`
+and `scripts/catalog-site.mjs` from trusted tools; no source catalog,
+registry, network or private key is required to switch. Omitted mode, SaaS,
+inconsistent site settings or using the admission key for switching fail.
+
+Before first use:
+
+1. Provision an empty 0700 store at a fixed path outside the checkout,
+   transfer, candidates and signing area. Use a filesystem supporting
+   exclusive directory creation, relative symlinks, same-filesystem atomic
+   rename and file/directory `fsync`. Protect parent directories. Only the
+   operator may write; exclude other writers, including backup restores.
+   Reserve space for a whole additional mirror **per operation**, including
+   rollback. Back up the complete store and links. Do not prune history.
+2. Keep the installation settings and admission key above. Independently
+   provision a **different** customer switch public key (same Ed25519 DER
+   format). Keep both public keys and operation files outside the store and
+   candidate. Fix the candidate and tool inputs for the duration of each
+   command. Keep the last confirmed head, highest admission number and
+   signed operations in an independent customer register, not on the media
+   or solely in a backup of the store.
+3. Configure the internal HTTPS server to serve **only** `store/current/`
+   at the approved base URL. Resolve the link on each request. Allow only
+   `index.json` and versioned manifest/archive paths, with no directory
+   listing, parent access, alternate roots, redirects or stale cache.
+   Never serve the parent, approvals, history or keys. The tool does not
+   provision a server or change clients. Drain Manager downloads and pause
+   polling during a switch: publication is atomic for a pathname, not for
+   a series of requests. A rollback can remove higher-version URLs.
+
+### Review then apply
+
+Use the installation settings from the admission procedure with `umask 077`.
+Use new operation filenames each time. `PINTA_CATALOG_REVISION` is the
+**destination** admission number for plan/apply and the **current** number
+for status. `PINTA_CATALOG_HEAD` is the expected current operation SHA-256
+from the independent register. Use `empty` only for first publication.
+
+```bash
+export PINTA_CATALOG_SWITCH_KEY_SHA256='<independent switch key fingerprint>'
+export PINTA_CATALOG_HEAD=empty
+export PINTA_CATALOG_REVISION=41
+store=/srv/pinta/store
+admission=/etc/pinta/approval-public.der
+switch=/etc/pinta/switch-public.der
+candidate=/srv/pinta/candidates/rev-41
+
+bun --no-env-file scripts/catalog-switch.mjs plan activate \
+  "$store" "$admission" "$switch" "$candidate" > publish-41.json
+```
+
+Stop on any error. Review the exact `pinta.site-adaptor-switch/v1` bytes:
+the installation, mode, URL, Manager version, key fingerprints, SHA-256 of
+the canonical store path, action, previous head, high-water mark, both
+admissions, selected versions and file changes. Compare the referenced
+inventories and retain the operation SHA-256 as **pending**. Have the
+separate switch authority sign the original operation bytes including
+the final LF, not their digest. Use its raw 64-byte signature.
+
+```bash
+bun --no-env-file scripts/catalog-switch.mjs apply activate \
+  "$store" "$admission" "$switch" "$candidate" \
+  publish-41.json publish-41.sig --confirm
+```
+
+Apply serializes writers, rebuilds the reviewed plan and checks its exact
+bytes, the two signatures and the complete mirror. It syncs and reads back
+a private snapshot, then replaces `current` with a single rename. A higher
+admission number is required for every activation. For this fixed cohort,
+the adaptor set must remain the same and the selected versions cannot
+decrease. A previously published versioned URL cannot change its contents.
+
+Compare the returned `head` with the pending operation hash. Set the
+expected head to that independently recorded value, then verify:
+
+```bash
+export PINTA_CATALOG_HEAD='<SHA-256 of publish-41.json>'
+bun --no-env-file scripts/catalog-switch.mjs status "$store" "$admission" "$switch"
+```
+
+Compare `head`, `highWater` and `active` against the signed operation,
+check the HTTPS index digest and confirm the intended versions on a pilot
+Manager. Confirm the register before resuming normal service. For the next
+activation use this head and a higher approved revision.
+
+### Restore only the preceding active release
+
+For example, after activating 42 over 41, keep the registered **42 head**,
+set destination revision 41 and **do not** supply a candidate. Request a new
+signature for the rollback plan as above. Neither an old admission nor the
+previous activation signature authorizes rollback.
+
+```bash
+export PINTA_CATALOG_REVISION=41
+bun --no-env-file scripts/catalog-switch.mjs plan rollback \
+  "$store" "$admission" "$switch" > restore-41.json
+# Stop for independent review and signing.
+bun --no-env-file scripts/catalog-switch.mjs apply rollback \
+  "$store" "$admission" "$switch" restore-41.json restore-41.sig --confirm
+```
+
+Verify and record the **new rollback head** as above. The active revision
+is 41, the maximum remains 42 and the next activation must exceed 42.
+Rollback cannot be chained. The original candidate is not consulted.
+
+### Interruption or failure
+
+* Exit 1 indicates refusal before confirmed publication. Resolve the
+  reported problem, compare with the register and review again.
+* Exit 2 means publication occurred but final confirmation failed. For
+  this, a crash or a missing response, **do not retry blindly**. Pause all
+  writers and serving. Check the `current` target against the last confirmed
+  and pending hashes (`release-<hash>/candidate/mirror`). Preserve evidence.
+  After confirming no writer is active, quarantine any abandoned `.switch`
+  and any unreferenced, never-published pending directory outside the store.
+  Never move a referenced snapshot. Use `status` with the corresponding
+  independently known head and revision; reconcile before proceeding.
+* Unexpected links, missing history, damaged active content or register
+  disagreement require operator recovery from a verified complete backup
+  at the same path. Do not reset the head to `empty` or lower the register
+  to accept old media. A filesystem alone cannot detect a simultaneous
+  rewind of both storage and the external register.
+
+This does not rotate or expire keys, enforce signatures on devices,
+qualify host applications, or update Manager itself, detection data or
+policies. The serving and switching hosts remain trusted.
 
 ## Add / update an adaptor version (the happy path)
 
