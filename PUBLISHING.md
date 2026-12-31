@@ -26,7 +26,8 @@ bun's built-in `Bun.YAML` and `Bun.semver`, so there is nothing to install.
 | `bun run catalog:check` | validate without writing (what CI runs) |
 | `bun run catalog:verify-artifacts` | `catalog:check` + fetch every npm tarball and check `artifact.sha256` |
 | `bun run catalog:export <base-url> <new-directory>` | build an independent, verified stable mirror |
-| `bun run catalog:test` | test stable selection, explicit Stage approvals and mirror exports |
+| `bun --no-env-file run catalog:site prepare / import` | request site approval or verify it into a new, inactive candidate (see below) |
+| `bun run catalog:test` | test stable selection, explicit Stage approvals, mirror exports and site admission |
 
 ## Export for an internal HTTPS server
 
@@ -53,6 +54,79 @@ a signed update. For a local dev preview, HTTP is allowed on loopback only.
 The index is at `<base-url>/index.json`. Selecting a private index in a
 production Manager and mirroring secondary client dependencies are separate
 work; this export does neither.
+
+## Customer approval before offline import
+
+Use this separate workflow only for an explicitly configured **onprem** or
+**airgap** installation. The ordinary export and its `SHA256SUMS` are not
+customer approval. Use a trusted Bun runtime on POSIX, a private working
+directory and a reviewed checkout. Never run scripts or load settings from
+the transfer directory. Keep the verifier, verification key and expected
+settings on the receiving side, provisioned independently of the media.
+
+On **both** sides, start with a clean environment. Set the following from
+the installation record and the customer's approval register, not from
+`approval.json`. Replace these examples. The key fingerprint is the lowercase
+SHA-256 of the 44-byte Ed25519 public key in DER SubjectPublicKeyInfo format,
+confirmed through an independent channel.
+
+```bash
+umask 077
+export PINTA_DEPLOYMENT_MODE=airgap
+export PINTA_SITE_ID=5adccea6-63e8-4141-98f7-5ac72c3df329
+export PINTA_CATALOG_URL=https://packages.office.internal/pinta/index.json
+export PINTA_CATALOG_MANAGER_VERSION=0.6.0
+export PINTA_CATALOG_REVISION=41
+export PINTA_CATALOG_KEY_SHA256='<independently approved 64 hex digits>'
+```
+
+1. **Prepare on the connected side.** Use the final canonical Manager URL
+   (private IPv4 or `.internal`, HTTPS only), lowercase UUIDv4, stable Manager
+   triplet and a positive approval number (1–15 digits, no leading zero).
+   Use a fresh directory outside the checkout. Stop on any error.
+
+   ```bash
+   mkdir ../transfer &&
+     bun --no-env-file run catalog:export https://packages.office.internal/pinta/ ../transfer/mirror &&
+     bun --no-env-file run catalog:site prepare ../transfer
+   ```
+
+   `prepare` reproduces the rewritten index from the reviewed source and
+   checks the entire stable inventory, including higher-floor options. Retain
+   the source revision and printed request digest. Review the exact bytes of
+   `approval.json`: `pinta.site-adaptors/v1`, target, key, revision, selected
+   versions, index and checksum-list digests, and file sizes. Review the
+   `mirror/SHA256SUMS` bound by that digest, not just the selected versions.
+2. **Approve separately.** Have the customer's signing system sign the
+   exact `approval.json` bytes (including the final LF) with Ed25519, not
+   the printed digest. Return the raw 64-byte signature as `approval.sig`.
+   The CLI never accepts a private key. Transfer only `mirror/`,
+   `approval.json` and `approval.sig` together. Do not include hidden files,
+   links, keys or executables for the verifier.
+3. **Verify offline.** Use a fixed read-only copy of the transfer and an
+   existing output parent owned by the operator, not writable by other users.
+   From trusted tools, with the independent settings above:
+
+   ```bash
+   bun --no-env-file scripts/catalog-site.mjs import \
+     /mnt/transfer /etc/pinta/approval-public.der /srv/pinta/candidates/rev-41
+   ```
+
+   Only `scripts/catalog-site.mjs` and Bun are needed for import. The signed
+   index and `SHA256SUMS` must match before the verifier trusts any manifest.
+   This profile allows up to 64 adaptors and 256 stable options, 1 MiB per
+   index or checksum list, 256 KiB per manifest and 16 MiB per archive.
+   Archives are checked as bytes, not unpacked or executed.
+
+Success creates a **new candidate**, not a deployment. Keep the approval and
+signature private; only `rev-41/mirror/` is eligible for a separate serving
+decision. On refusal or interruption leave the current server untouched.
+Quarantine any incomplete directory or `.site-import-*` remnant, correct the
+input and retry with a fresh destination. Never reuse an approval number for
+different content. The exact expected revision is not a persistent rollback
+ledger. Key rotation, revocation, expiry, activation, device-side signature
+enforcement, client compatibility and updates to detection data or policies
+are separate controls. No step changes the hosted catalog or its line tags.
 
 ## Add / update an adaptor version (the happy path)
 
