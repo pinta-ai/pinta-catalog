@@ -149,7 +149,8 @@ Before first use:
    provision a **different** customer switch public key (same Ed25519 DER
    format). Keep both public keys and operation files outside the store and
    candidate. Fix the candidate and tool inputs for the duration of each
-   command. Keep the last confirmed head, highest admission number and
+   command. Keep the reviewed `identity.storeSha256` (SHA-256 of the original
+   canonical store path), last confirmed head, highest admission number and
    signed operations in an independent customer register, not on the media
    or solely in a backup of the store.
 3. Configure the internal HTTPS server to serve **only** `store/current/`
@@ -235,6 +236,32 @@ bun --no-env-file scripts/catalog-switch.mjs apply rollback \
 Verify and record the **new rollback head** as above. The active revision
 is 41, the maximum remains 42 and the next activation must exceed 42.
 Rollback cannot be chained. The original candidate is not consulted.
+
+### Check a detached backup before recovery
+
+Pause writers and copy the complete store to a separate, private directory.
+Preserve the relative `current` symlink, every `release-*` directory and
+permissions. Do not follow links, hard-link files or put keys in the copy.
+Use a completed, immutable copy, not a live store or a backup still in progress.
+
+Use the original site settings, both trusted public keys and **independent
+register** values, never values taken from the copy. Set `PINTA_CATALOG_HEAD`
+to the last confirmed operation hash and `PINTA_CATALOG_REVISION` to its
+active revision (41, not 42, after the rollback above).
+
+```bash
+PINTA_CATALOG_STORE_SHA256='<registered original store path fingerprint>' \
+  bun --no-env-file scripts/catalog-switch.mjs check-backup \
+  /backups/pinta/verified-copy "$admission" "$switch"
+```
+
+Unlike `status`, this reads the admission signatures and every mirror file
+in **all** snapshots. It does not need the original store, restore data,
+change the pointer or authorize a switch. Compare `head`, `highWater`,
+`active` and `verifiedSnapshots` with the register. On refusal or mismatch,
+stop. For an authorized recovery, restore only to the original path and
+repeat the normal `status`, HTTPS and pilot checks before resuming service.
+The backup fingerprint cannot redirect `status`, `plan` or `apply`.
 
 ### Interruption or failure
 

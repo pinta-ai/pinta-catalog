@@ -301,6 +301,15 @@ function switching(mode = 'onprem') {
   return { invoke, ok, plan, apply, next };
 }
 
+function addStableRelease() {
+  const src = 'checkout/catalog/pinta-sample/';
+  write(src + '1.2.0.yaml', read(src + '1.2.0-rc.1.yaml').toString()
+    .replaceAll('1.2.0-rc.1', '1.2.0').replace(digest('1.2.0-rc.1'), digest('1.2.0')));
+  const config = JSON.parse(read('checkout/catalog.config.json'));
+  config.manifestFloors['pinta-sample']['1.2.0'] = '0.5.0';
+  write('checkout/catalog.config.json', JSON.stringify(config));
+}
+
 it.each(['onprem', 'airgap'])('publishes and independently restores the last %s snapshot without reopening old approvals', mode => {
   const { invoke, ok, plan, apply, next } = switching(mode);
   const initial = plan('activate', 41);
@@ -310,14 +319,7 @@ it.each(['onprem', 'airgap'])('publishes and independently restores the last %s 
   const original = read('store/current/index.json');
   expect(initial.to.selected[0].version).toBe('1.1.0');
   expect(invoke('plan', 'rollback', 41).status).toBe(1);
-  next(42, () => {
-    const src = 'checkout/catalog/pinta-sample/';
-    write(src + '1.2.0.yaml', read(src + '1.2.0-rc.1.yaml').toString()
-      .replaceAll('1.2.0-rc.1', '1.2.0').replace(digest('1.2.0-rc.1'), digest('1.2.0')));
-    const config = JSON.parse(read('checkout/catalog.config.json'));
-    config.manifestFloors['pinta-sample']['1.2.0'] = '0.5.0';
-    write('checkout/catalog.config.json', JSON.stringify(config));
-  });
+  next(42, addStableRelease);
   const upgrade = plan('activate', 42);
   expect(upgrade.previous).toBe(first);
   expect(upgrade.to.selected[0].version).toBe('1.2.0');
@@ -344,6 +346,43 @@ it.each(['onprem', 'airgap'])('publishes and independently restores the last %s 
   expect(invoke('apply', 'rollback', 41).status).toBe(1);
   write(`store/release-${second}/operation.sig`, Buffer.alloc(64));
   expect(invoke('status', null, 41).status).toBe(1);
+});
+
+it.each(['onprem', 'airgap'])('checks every signed %s backup snapshot without the original store', mode => {
+  const { invoke, ok, plan, apply, next } = switching(mode);
+  const initial = plan('activate', 41);
+  const pin = { PINTA_CATALOG_STORE_SHA256: initial.identity.storeSha256 };
+  const first = apply('activate', 41);
+  next(42, addStableRelease);
+  plan('activate', 42);
+  const second = apply('activate', 42);
+  plan('rollback', 41);
+  const head = apply('rollback', 41);
+  expect(invoke('check-backup', null, 41, pin).status).toBe(1);
+
+  fs.renameSync(file('store'), file('backup'));
+  const pointer = fs.readlinkSync(file('backup/current'));
+  const check = overrides => invoke('check-backup', null, 41, { ...pin, ...overrides }, '../backup');
+  expect(invoke('status', null, 41, pin, '../backup').status).toBe(1);
+  expect(ok('check-backup', null, 41, pin, '../backup')).toEqual({
+    head, highWater: 42, active: initial.to, verifiedSnapshots: 3,
+  });
+  for (const overrides of [
+    { PINTA_CATALOG_STORE_SHA256: undefined }, { PINTA_CATALOG_STORE_SHA256: digest('another store') },
+    { PINTA_CATALOG_HEAD: first }, { PINTA_CATALOG_REVISION: '42' }, { PINTA_DEPLOYMENT_MODE: 'saas' },
+  ]) expect(check(overrides).status).toBe(1);
+  fs.mkdirSync(file('backup/.switch'));
+  expect(check().status).toBe(1);
+  fs.rmdirSync(file('backup/.switch'));
+  const archive = `backup/release-${second}/candidate/mirror/pinta-sample/1.2.0.tgz`;
+  write(archive, 'wrong');
+  expect(check().stderr).toContain('Archive size or digest mismatch');
+  expect(read(archive).toString()).toBe('wrong');
+  write(archive, '1.2.0');
+  fs.unlinkSync(file(`backup/release-${first}/candidate/approval.sig`));
+  expect(check().status).toBe(1);
+  expect(fs.readlinkSync(file('backup/current'))).toBe(pointer);
+  expect(fs.existsSync(file('store'))).toBe(false);
 });
 
 it('requires separate switch authority for the exact site, store, candidate and operation', () => {
