@@ -30,7 +30,7 @@ const admit = (env, dest = '../candidate') => run('catalog-site', ['import', '..
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'site-catalog-'));
   fs.mkdirSync(file('checkout/scripts'), { recursive: true });
-  for (const name of ['catalog-build.mjs', 'catalog-site.mjs']) {
+  for (const name of ['catalog-build.mjs', 'catalog-site.mjs', 'catalog-switch.mjs']) {
     fs.copyFileSync(new URL(name, import.meta.url), file(`checkout/scripts/${name}`));
   }
   fs.mkdirSync(file('checkout/catalog/pinta-sample'), { recursive: true });
@@ -247,4 +247,145 @@ it('rejects incompatible, ambiguous or non-stable metadata even with an authenti
     expect(result.stderr).toMatch(/Incompatible|Invalid stable|Duplicate catalog/);
     expect(fs.existsSync(file('candidate'))).toBe(false);
   }
+});
+
+function switching(mode = 'onprem') {
+  const signer = generateKeyPairSync('ed25519');
+  const pub = signer.publicKey.export({ format: 'der', type: 'spki' });
+  const env = {
+    PINTA_DEPLOYMENT_MODE: mode, PINTA_CATALOG_HEAD: 'empty',
+    PINTA_CATALOG_SWITCH_KEY_SHA256: digest(pub),
+  };
+  write('switch.der', pub);
+  fs.mkdirSync(file('store'), { mode: 0o700 });
+  approve(env);
+  expect(admit(env).status).toBe(0);
+  function invoke(command, action, revision, overrides = {}, store = '../store') {
+    return run('catalog-switch', [
+      command, ...(action ? [action] : []), store, '../trust.der', '../switch.der',
+      ...(action === 'activate' ? ['../candidate'] : []),
+      ...(command === 'apply' ? ['../plan.json', '../plan.sig', '--confirm'] : []),
+    ], { ...env, PINTA_CATALOG_REVISION: String(revision), ...overrides });
+  }
+  function ok(...args) {
+    const result = invoke(...args);
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    return JSON.parse(result.stdout);
+  }
+  function plan(action, revision) {
+    const result = invoke('plan', action, revision);
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    write('plan.json', result.stdout);
+    write('plan.sig', sign(null, read('plan.json'), signer.privateKey));
+    return JSON.parse(result.stdout);
+  }
+  function apply(action, revision) {
+    const result = ok('apply', action, revision);
+    expect(result.head).toBe(digest(read('plan.json')));
+    env.PINTA_CATALOG_HEAD = result.head;
+    return result.head;
+  }
+  function next(revision, change) {
+    fs.renameSync(file('candidate'), file(`before-${revision}`));
+    fs.renameSync(file('media'), file(`media-before-${revision}`));
+    fs.mkdirSync(file('media'));
+    change();
+    expect(run('catalog-build', []).status).toBe(0);
+    expect(run('catalog-build', ['--export-stable', base, '../media/mirror']).status).toBe(0);
+    const updated = { ...env, PINTA_CATALOG_REVISION: String(revision) };
+    approve(updated);
+    expect(admit(updated).status).toBe(0);
+  }
+  return { invoke, ok, plan, apply, next };
+}
+
+it.each(['onprem', 'airgap'])('publishes and independently restores the last %s snapshot without reopening old approvals', mode => {
+  const { invoke, ok, plan, apply, next } = switching(mode);
+  const initial = plan('activate', 41);
+  expect(initial.from).toBeNull();
+  expect(fs.readdirSync(file('store'))).toEqual([]);
+  const first = apply('activate', 41);
+  const original = read('store/current/index.json');
+  expect(initial.to.selected[0].version).toBe('1.1.0');
+  expect(invoke('plan', 'rollback', 41).status).toBe(1);
+  next(42, () => {
+    const src = 'checkout/catalog/pinta-sample/';
+    write(src + '1.2.0.yaml', read(src + '1.2.0-rc.1.yaml').toString()
+      .replaceAll('1.2.0-rc.1', '1.2.0').replace(digest('1.2.0-rc.1'), digest('1.2.0')));
+    const config = JSON.parse(read('checkout/catalog.config.json'));
+    config.manifestFloors['pinta-sample']['1.2.0'] = '0.5.0';
+    write('checkout/catalog.config.json', JSON.stringify(config));
+  });
+  const upgrade = plan('activate', 42);
+  expect(upgrade.previous).toBe(first);
+  expect(upgrade.to.selected[0].version).toBe('1.2.0');
+  expect(upgrade.files).toEqual({
+    added: ['pinta-sample/1.2.0.tgz', 'pinta-sample/1.2.0.yaml'], removed: [], changed: ['SHA256SUMS', 'index.json'],
+  });
+  expect(read('store/current/index.json')).toEqual(original);
+  const second = apply('activate', 42);
+  expect(read('store/current/index.json')).toEqual(read('candidate/mirror/index.json'));
+  expect(fs.readdirSync(file('store/current')).sort()).toEqual(['SHA256SUMS', 'index.json', 'pinta-sample']);
+  expect(invoke('apply', 'rollback', 41).status).toBe(1);
+  expect(invoke('apply', 'activate', 42, { PINTA_CATALOG_HEAD: first }).status).toBe(1);
+  expect(invoke('plan', 'rollback', 42).status).toBe(1);
+  const restore = plan('rollback', 41);
+  expect(restore.previous).toBe(second);
+  expect(restore.to).toEqual(initial.to);
+  expect(restore.files.removed).toEqual(upgrade.files.added);
+  write('before-42/mirror/index.json', 'no longer trusted');
+  const third = apply('rollback', 41);
+  expect(read('store/current/index.json')).toEqual(original);
+  expect(ok('status', null, 41)).toEqual({ head: third, highWater: 42, active: initial.to });
+  expect(invoke('plan', 'activate', 42).status).toBe(1);
+  expect(invoke('plan', 'rollback', 42).status).toBe(1);
+  expect(invoke('apply', 'rollback', 41).status).toBe(1);
+  write(`store/release-${second}/operation.sig`, Buffer.alloc(64));
+  expect(invoke('status', null, 41).status).toBe(1);
+});
+
+it('requires separate switch authority for the exact site, store, candidate and operation', () => {
+  const { invoke, plan, apply } = switching();
+  plan('activate', 41);
+  fs.mkdirSync(file('another'), { mode: 0o700 });
+  expect(invoke('apply', 'activate', 41, {}, '../another').status).toBe(1);
+  for (const overrides of [
+    { PINTA_DEPLOYMENT_MODE: undefined }, { PINTA_DEPLOYMENT_MODE: 'saas' }, { PINTA_DEPLOYMENT_MODE: 'airgap' },
+    { PINTA_SITE_ID: '87398f66-8f11-44ca-b55b-1d48df251a7f' }, { PINTA_CATALOG_HEAD: undefined },
+    { PINTA_CATALOG_SWITCH_KEY_SHA256: target.PINTA_CATALOG_KEY_SHA256 },
+    { PINTA_CATALOG_MANAGER_VERSION: '0.6.1' },
+  ]) expect(invoke('apply', 'activate', 41, overrides).status).toBe(1);
+  const signature = read('plan.sig');
+  write('plan.sig', sign(null, read('plan.json'), privateKey));
+  expect(invoke('apply', 'activate', 41).status).toBe(1);
+  write('plan.sig', signature);
+  const name = 'candidate/mirror/pinta-sample/1.1.0.tgz';
+  const original = read(name);
+  write(name, 'not reviewed');
+  expect(invoke('apply', 'activate', 41).status).toBe(1);
+  write(name, original);
+  expect(fs.readdirSync(file('store'))).toEqual([]);
+  fs.mkdirSync(file('store/.switch'));
+  expect(invoke('apply', 'activate', 41).status).toBe(1);
+  fs.rmdirSync(file('store/.switch'));
+  apply('activate', 41);
+  write(name, 'not the active copy');
+  expect(read('store/current/pinta-sample/1.1.0.tgz')).toEqual(original);
+  write('store/current/pinta-sample/1.1.0.tgz', 'changed in place');
+  expect(invoke('status', null, 41).status).toBe(1);
+});
+
+it('refuses to replace a published version or downgrade under a newer admission number', () => {
+  const { invoke, plan, apply, next } = switching();
+  plan('activate', 41);
+  apply('activate', 41);
+  const original = read('store/current/index.json');
+  const name = 'checkout/catalog/pinta-sample/1.1.0.yaml';
+  next(42, () => write(name, read(name).toString().replace('Sample', 'Changed')));
+  expect(invoke('plan', 'activate', 42).stderr).toContain('published asset');
+  next(43, () => fs.unlinkSync(file(name)));
+  expect(invoke('plan', 'activate', 43).stderr).toContain('downgrades');
+  expect(read('store/current/index.json')).toEqual(original);
 });

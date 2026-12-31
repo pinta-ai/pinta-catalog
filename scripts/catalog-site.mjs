@@ -83,13 +83,18 @@ function read(file, limit) {
   }
 }
 
-function approved(media, keyFile, target) {
-  check(!inside(fs.realpathSync(keyFile), media), 'Use a key outside the transfer directory');
+function publicKey(keyFile, fingerprint) {
   const der = read(keyFile, 44);
-  check(der.length === 44 && digest(der) === target.keySha256, 'Public key fingerprint mismatch');
+  check(der.length === 44 && digest(der) === fingerprint, 'Public key fingerprint mismatch');
   const key = createPublicKey({ key: der, format: 'der', type: 'spki' });
   check(key.asymmetricKeyType === 'ed25519' && key.export({ format: 'der', type: 'spki' }).equals(der),
     'Expected an Ed25519 public key');
+  return key;
+}
+
+function approved(media, keyFile, target) {
+  check(!inside(fs.realpathSync(keyFile), media), 'Use a key outside the transfer directory');
+  const key = publicKey(keyFile, target.keySha256);
   const bytes = read(path.join(media, 'approval.json'), approvalLimit);
   const sig = read(path.join(media, 'approval.sig'), 64);
   check(sig.length === 64 && verify(null, bytes, key, sig), 'Invalid catalog approval signature');
@@ -171,6 +176,23 @@ function inspect(mirror, target, indexBytes, sums, output) {
   return payload;
 }
 
+function verifiedCandidate(media, keyFile, target, output) {
+  members(media, ['mirror', 'approval.json', 'approval.sig']);
+  const mirror = path.join(media, 'mirror');
+  check(fs.lstatSync(mirror).isDirectory(), 'Invalid mirror directory');
+  const approval = approved(media, keyFile, target);
+  const index = read(path.join(mirror, 'index.json'), MiB);
+  const sums = read(path.join(mirror, 'SHA256SUMS'), MiB);
+  check(approval.claims.indexSha256 === digest(index) && approval.claims.checksumsSha256 === digest(sums),
+    'Mirror does not match signed digests');
+  const expected = inspect(mirror, target, index, sums, output);
+  check(expected.equals(approval.bytes), 'Signed inventory, selection or format does not match');
+  if (output) write(path.join(output, 'SHA256SUMS'), sums);
+  return { ...approval, sums };
+}
+
+export { Refusal, check, digest, encode, inside, members, publicKey, read, targetFrom, verifiedCandidate, write };
+
 async function main(args) {
   const [action, folder, keyFile, destination] = args;
   const prepare = action === 'prepare';
@@ -181,13 +203,12 @@ async function main(args) {
   check(fs.lstatSync(path.resolve(folder)).isDirectory(), 'Invalid media directory');
   const media = fs.realpathSync(folder);
   check(!inside(media, catalog), 'Keep transfer files outside the source catalog');
-  members(media, prepare ? ['mirror'] : ['mirror', 'approval.json', 'approval.sig']);
-  const mirror = path.join(media, 'mirror');
-  check(fs.lstatSync(mirror).isDirectory(), 'Invalid mirror directory');
-  const approval = prepare ? null : approved(media, keyFile, target);
-  const index = read(path.join(mirror, 'index.json'), MiB);
-  const sums = read(path.join(mirror, 'SHA256SUMS'), MiB);
   if (prepare) {
+    members(media, ['mirror']);
+    const mirror = path.join(media, 'mirror');
+    check(fs.lstatSync(mirror).isDirectory(), 'Invalid mirror directory');
+    const index = read(path.join(mirror, 'index.json'), MiB);
+    const sums = read(path.join(mirror, 'SHA256SUMS'), MiB);
     const { reviewedSiteIndex } = await import('./catalog-build.mjs');
     const expected = reviewedSiteIndex(new URL('.', target.catalogUrl));
     check(Buffer.from(expected).equals(index), 'Mirror does not match the reviewed catalog and target URL');
@@ -197,9 +218,6 @@ async function main(args) {
     return;
   }
 
-  // Authenticate the index before parsing any received paths or YAML.
-  check(approval.claims.indexSha256 === digest(index) && approval.claims.checksumsSha256 === digest(sums),
-    'Mirror does not match signed digests');
   const parent = fs.realpathSync(path.dirname(path.resolve(destination)));
   const dest = path.join(parent, path.basename(path.resolve(destination)));
   const st = fs.statSync(parent);
@@ -207,15 +225,14 @@ async function main(args) {
     !fs.lstatSync(dest, { throwIfNoEntry: false }), 'Choose a new candidate in an owned directory outside the transfer and source catalog');
   const tmp = fs.mkdtempSync(path.join(parent, '.site-import-'));
   let reserved = false;
+  let approval;
   try {
-    const expected = inspect(mirror, target, index, sums, tmp);
-    check(expected.equals(approval.bytes), 'Signed inventory, selection or format does not match');
-    write(path.join(tmp, 'SHA256SUMS'), sums);
+    approval = verifiedCandidate(media, keyFile, target, tmp);
     // mkdir is exclusive even if another import finishes while we verify.
     // Only the final rename exposes the mirror; keep approval metadata outside it.
     fs.mkdirSync(dest, { mode: 0o700 });
     reserved = true;
-    write(path.join(dest, 'approval.json'), expected);
+    write(path.join(dest, 'approval.json'), approval.bytes);
     write(path.join(dest, 'approval.sig'), approval.sig);
     fs.renameSync(tmp, path.join(dest, 'mirror'));
   } catch (error) {
@@ -229,7 +246,7 @@ async function main(args) {
   console.log(`Verified stable ${target.mode} candidate, revision ${target.revision}, approval SHA-256 ${digest(approval.bytes)}. Not activated.`);
 }
 
-main(process.argv.slice(2)).catch(error => {
+if (import.meta.main) main(process.argv.slice(2)).catch(error => {
   console.error('Site catalog refused:', error instanceof Refusal ? error.message : 'Check files, permissions and catalog format');
   process.exitCode = 1;
 });
