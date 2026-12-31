@@ -23,14 +23,16 @@ function owned(dir) {
 
 function settings(args, env) {
   const command = args.shift();
-  const action = command === 'status' ? null : args.shift();
+  const backup = command === 'check-backup';
+  const inspecting = command === 'status' || backup;
+  const action = inspecting ? null : args.shift();
   const [dir, admission, signing] = args.splice(0, 3);
   const candidate = action === 'activate' ? args.shift() : null;
   const applying = command === 'apply';
-  check(dir && admission && signing && (command === 'status' ||
+  check(dir && admission && signing && (inspecting ||
     ((applying || command === 'plan') && (action === 'rollback' || (action === 'activate' && candidate)))) &&
     (applying ? args.length === 3 && args[2] === '--confirm' : !args.length),
-    'Expected status | plan/apply activate/rollback, store, admission key, switch key, candidate (activate only), plan + signature + --confirm (apply only)');
+    'Expected status | check-backup | plan/apply activate/rollback, store, admission key, switch key, candidate (activate only), plan + signature + --confirm (apply only)');
   const target = targetFrom(env);
   const { PINTA_CATALOG_HEAD: head, PINTA_CATALOG_SWITCH_KEY_SHA256: switchKeySha256 } = env;
   check((head === 'empty' || hex(head)) && hex(switchKeySha256) && switchKeySha256 !== target.keySha256,
@@ -38,6 +40,10 @@ function settings(args, env) {
   check(process.getuid && fs.constants.O_DIRECTORY && fs.constants.O_NOFOLLOW && fs.constants.O_NONBLOCK,
     'Requires a local POSIX filesystem');
   const store = owned(dir);
+  // Only a read-only backup check can use the original path pin from the register.
+  const storeSha256 = backup ? env.PINTA_CATALOG_STORE_SHA256 : digest(store);
+  if (backup) check(head !== 'empty' && hex(storeSha256) && storeSha256 !== digest(store),
+    'Supply the original store fingerprint, a confirmed head and a separate backup');
   const source = candidate && owned(candidate);
   const checkout = fs.realpathSync(path.resolve(import.meta.dir, '..'));
   check(!inside(store, checkout) && !inside(checkout, store) &&
@@ -50,8 +56,8 @@ function settings(args, env) {
   publicKey(admission, target.keySha256);
   const key = publicKey(signing, switchKeySha256);
   const { revision, ...site } = target;
-  const identity = { site, switchKeySha256, storeSha256: digest(store) };
-  return { store, head, target, identity, key, admission, source, action, applying, args };
+  const identity = { site, switchKeySha256, storeSha256 };
+  return { store, head, target, identity, key, admission, source, action, applying, backup, args };
 }
 
 function signed(file, signature, key) {
@@ -122,26 +128,28 @@ function history(ctx) {
       check(!assets.has(name) || assets.get(name) === hash, 'A published asset was redefined');
       assets.set(name, hash);
     }
-    if (!latest) {
-      const active = verifiedCandidate(source, ctx.admission, { ...ctx.target, revision: plan.to.revision });
-      check(same(describe(active), plan.to), 'Active approval differs from the last switch');
-      latest = { plan, files: inventory(active.sums) };
+    if (!latest || ctx.backup) {
+      const snapshot = verifiedCandidate(source, ctx.admission, { ...ctx.target, revision: plan.to.revision });
+      check(same(describe(snapshot), plan.to), 'Snapshot approval differs from its switch');
+      latest ??= { plan, files: inventory(snapshot.sums) };
     }
     newer = plan;
     id = plan.previous;
   }
   members(ctx.store, expected);
-  return { latest, assets };
+  return { latest, assets, snapshots: seen.size };
 }
 
 function review(ctx, output) {
-  const { latest, assets } = history(ctx);
+  const { latest, assets, snapshots } = history(ctx);
   const current = latest?.plan;
   const from = current?.to ?? null;
   const highest = current?.highWater ?? 0;
   if (!ctx.action) {
     check(!from || ctx.target.revision === from.revision, 'Unexpected active revision');
-    return { bytes: encode({ head: ctx.head, highWater: highest, active: from }) };
+    const status = { head: ctx.head, highWater: highest, active: from };
+    if (ctx.backup) status.verifiedSnapshots = snapshots;
+    return { bytes: encode(status) };
   }
   const rollback = ctx.action === 'rollback';
   if (rollback) {
