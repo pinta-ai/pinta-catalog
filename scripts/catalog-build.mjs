@@ -292,6 +292,40 @@ async function verifyArtifacts(model, files) {
   }
 }
 
+// Export and signing must derive the same private URLs and bytes. Reproduce
+// the manifest chain from the reviewed checkout without fetching any archive.
+function stablePlan(index, base) {
+  const snapshot = structuredClone(index);
+  delete snapshot.stageOnlyAdaptors;
+  const files = [];
+  for (const a of snapshot.adaptors) {
+    if (!/^[a-z0-9][a-z0-9._-]*$/i.test(a.id)) throw new Error(`Invalid mirror path for ${a.id}`);
+    // Keep the floor-blind default AND every newer stable option for floor-aware managers.
+    delete a.stageVersion;
+    a.manifests = a.manifests.filter(m => !m.version.includes('-') && lte(a.latest, m.version));
+    for (const m of a.manifests) {
+      const bytes = fs.readFileSync(path.join(CATALOG_DIR, m.url));
+      if (sha256(bytes) !== m.sha256) throw new Error(`${m.url}: manifest sha256 mismatch`);
+      const manifest = parseYaml(bytes.toString('utf8'));
+      const artifact = manifest.artifact;
+      if (artifact.type !== 'npm-tarball') throw new Error(`${m.url}: expected an npm tarball`);
+      const file = `${a.id}/${m.version}.tgz`;
+      manifest.artifact = { ...artifact, url: new URL(file, base).href };
+      const yaml = Bun.YAML.stringify(manifest, null, 2) + '\n';
+      m.sha256 = sha256(yaml);
+      files.push({ file, artifact, name: m.url, yaml });
+    }
+  }
+  return { files, index: serialize(snapshot, index, index.generated) };
+}
+
+export function reviewedSiteIndex(base) {
+  const index = JSON.parse(fs.readFileSync(INDEX_PATH, 'utf8'));
+  const model = buildModel(loadConfig());
+  if (errors.length || normalize(index) !== normalize(model)) throw new Error('Check the source catalog first');
+  return stablePlan(index, base).index;
+}
+
 async function exportStable(index, baseUrl, destination) {
   const base = new URL(baseUrl);
   const loopback = base.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
@@ -309,32 +343,17 @@ async function exportStable(index, baseUrl, destination) {
   const sums = [];
   function write(file, bytes) {
     fs.writeFileSync(path.join(tmp, file), bytes, { flag: 'wx' });
-    const digest = sha256(bytes);
-    sums.push(`${digest}  ${file}\n`);
-    return digest;
+    sums.push(`${sha256(bytes)}  ${file}\n`);
   }
 
   try {
-    const snapshot = structuredClone(index);
-    delete snapshot.stageOnlyAdaptors;
-    for (const a of snapshot.adaptors) {
-      if (!/^[a-z0-9][a-z0-9._-]*$/i.test(a.id)) throw new Error(`Invalid mirror path for ${a.id}`);
-      // Keep the floor-blind default AND every newer stable option for floor-aware managers.
-      delete a.stageVersion;
-      a.manifests = a.manifests.filter(m => !m.version.includes('-') && lte(a.latest, m.version));
-      fs.mkdirSync(path.join(tmp, a.id));
-      for (const m of a.manifests) {
-        const bytes = fs.readFileSync(path.join(CATALOG_DIR, m.url));
-        if (sha256(bytes) !== m.sha256) throw new Error(`${m.url}: manifest sha256 mismatch`);
-        const manifest = parseYaml(bytes.toString('utf8'));
-        if (manifest.artifact.type !== 'npm-tarball') throw new Error(`${m.url}: expected an npm tarball`);
-        const file = `${a.id}/${m.version}.tgz`;
-        write(file, await verifiedTarball(m.url, manifest.artifact));
-        manifest.artifact.url = new URL(file, base).href;
-        m.sha256 = write(m.url, Bun.YAML.stringify(manifest, null, 2) + '\n');
-      }
+    const plan = stablePlan(index, base);
+    for (const { id } of index.adaptors) fs.mkdirSync(path.join(tmp, id));
+    for (const { file, artifact, name, yaml } of plan.files) {
+      write(file, await verifiedTarball(name, artifact));
+      write(name, yaml);
     }
-    write('index.json', serialize(snapshot, index, index.generated));
+    write('index.json', plan.index);
     fs.writeFileSync(path.join(tmp, 'SHA256SUMS'), sums.join(''));
     fs.renameSync(tmp, dest);
     console.log(`Stable mirror ready at ${dest} for ${new URL('index.json', base).href}`);
@@ -397,7 +416,7 @@ async function main() {
   console.log(same ? 'catalog/index.json already up to date (no content change).' : `catalog/index.json regenerated (generated=${generated}).`);
 }
 
-main().catch((e) => {
+if (import.meta.main) main().catch((e) => {
   console.error(e);
   process.exit(1);
 });

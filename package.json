@@ -8,7 +8,8 @@
     "catalog:build": "bun scripts/catalog-build.mjs",
     "catalog:check": "bun scripts/catalog-build.mjs --check",
     "catalog:export": "bun scripts/catalog-build.mjs --export-stable",
-    "catalog:test": "bun test scripts/catalog-build.test.mjs",
+    "catalog:site": "bun --no-env-file scripts/catalog-site.mjs",
+    "catalog:test": "bun test scripts/catalog-build.test.mjs scripts/catalog-site.test.mjs",
     "catalog:verify-artifacts": "bun scripts/catalog-build.mjs --check --verify-artifacts",
     "tags:check": "bun scripts/move-line-tags.mjs --target HEAD",
     "tags:test": "bash scripts/move-line-tags.test.sh"
